@@ -1,0 +1,7 @@
+[Unit]
+Description=Auto Record USB Mic
+
+[Service]
+Type=simple
+ExecStart=/opt/digiRecStation/start_recording.sh
+User=ka
