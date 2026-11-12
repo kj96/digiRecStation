@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="4c4a", ATTRS{idProduct}=="4155", RUN+="/bin/systemctl start usb-mic-record.service"
