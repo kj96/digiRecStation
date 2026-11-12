@@ -21,4 +21,9 @@ sudo systemctl start usb-mic-record.service
 #
 #   # Reload rules
 sudo udevadm control --reload-rules
-/
+
+
+
+
+# Check device disconnect event logs 
+journalctl -u usb-mic-record.service -n 10
