@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from digirec.config import (
     FORMAT_POWER_LOSS_INFO,
     AppConfig,
+    AudioActivityConfig,
     AudioQualityConfig,
     hash_password,
 )
@@ -33,6 +34,7 @@ class ConfigUpdateRequest(BaseModel):
     apply_mode: Literal["next_chunk", "immediate"] | None = None
     apply_now: bool = False
     quality: AudioQualityConfig | None = None
+    activity: AudioActivityConfig | None = None
 
     # Optional LAN auth settings
     auth_enabled: bool | None = None
@@ -117,6 +119,8 @@ async def update_config(payload: ConfigUpdateRequest, request: Request) -> dict[
         cfg.recorder.apply_mode = payload.apply_mode
     if payload.quality is not None:
         cfg.recorder.quality = payload.quality
+    if payload.activity is not None:
+        cfg.recorder.activity = payload.activity
 
     # Optional LAN authentication updates
     if payload.auth_username is not None:

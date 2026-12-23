@@ -136,8 +136,10 @@ function renderStatus(data) {
   else pill.className = "pill err";
 
   const errBanner = document.getElementById("error-banner");
-  if (rec.last_error || rec.heartbeat_stale || !sys.storage_writable) {
+  const sigUnavailable = rec.audio_input_state === "unavailable";
+  if (rec.last_error || rec.heartbeat_stale || !sys.storage_writable || sigUnavailable) {
     const msgs = [];
+    if (sigUnavailable) msgs.push(rec.audio_input_reason || "No audio coming from device (mic muted or battery dead).");
     if (rec.last_error) msgs.push(rec.last_error);
     if (rec.heartbeat_stale && st !== "stopped") msgs.push("Recorder heartbeat is stale.");
     if (!sys.storage_writable) msgs.push(`Storage directory not writable: ${sys.storage_dir}`);
@@ -157,6 +159,24 @@ function renderStatus(data) {
 
   document.getElementById("stat-device").textContent = rec.device_name || rec.device_id || "None";
   document.getElementById("stat-backend").textContent = `${rec.backend || plat.active_audio_stack || "--"} • ${rec.sample_rate || "--"} Hz ${rec.audio_format || ""}`;
+
+  const sigPill = document.getElementById("stat-signal-pill");
+  if (sigPill) {
+    const inState = rec.audio_input_state || "idle";
+    if (inState === "unavailable") {
+      sigPill.className = "pill err";
+      sigPill.textContent = `Signal: Unavailable (${Math.round(rec.current_unavailable_secs || 0)}s)`;
+    } else if (inState === "silent") {
+      sigPill.className = "pill warn";
+      sigPill.textContent = `Signal: Silence (${Math.round(rec.current_silence_secs || 0)}s • ${Number(rec.audio_level_db ?? -96).toFixed(0)} dBFS)`;
+    } else if (inState === "active" && st === "recording") {
+      sigPill.className = "pill ok";
+      sigPill.textContent = `Signal: Active (${Number(rec.audio_level_db ?? -96).toFixed(0)} dBFS)`;
+    } else {
+      sigPill.className = "pill";
+      sigPill.textContent = "Signal: Idle";
+    }
+  }
 
   document.getElementById("stat-disk").textContent = `${fmtBytes(sys.disk_free_bytes)} free (${100 - (sys.disk_used_percent || 0)}% avail)`;
   document.getElementById("stat-hours").textContent = `Est. ~${sys.estimated_remaining_hours ?? "--"} h remaining`;
@@ -241,6 +261,10 @@ async function loadYearHeatmap(year) {
 }
 
 function renderYearHeatmap(data) {
+  const silWin = data.silence_min_duration_secs || 60;
+  const silLbl = document.getElementById("hm-legend-silence-lbl");
+  if (silLbl) silLbl.textContent = `Silence (≥${silWin}s)`;
+
   const sel = document.getElementById("hm-year-select");
   const years = data.available_years && data.available_years.length ? data.available_years : [data.year];
   sel.innerHTML = years
@@ -261,8 +285,13 @@ function renderYearHeatmap(data) {
         .join("");
       const cells = (m.days || [])
         .map((d) => {
-          const tip = `${d.date}: ${d.minutes.toFixed(1)} min (${d.chunks} chunk${d.chunks === 1 ? "" : "s"})`;
-          return `<button type="button" class="hm-day-btn hm-lvl-${d.level}" data-month="${m.month}" data-date="${d.date}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}"></button>`;
+          const silCls = d.all_silence ? "hm-all-silence hm-has-silence" : (d.has_silence ? "hm-has-silence" : "");
+          const unavailCls = d.has_unavailable ? "hm-has-unavailable" : "";
+          const silNote = d.has_silence ? ` • Silence: ${d.silence_minutes.toFixed(1)}m` : "";
+          const unavailNote = d.has_unavailable ? ` • ⚠ Signal unavailable: ${(d.no_audio_seconds / 60).toFixed(1)}m` : "";
+          const tip = `${d.date}: ${d.minutes.toFixed(1)} min (${d.chunks} chunk${d.chunks === 1 ? "" : "s"})${silNote}${unavailNote}`;
+          const badge = d.has_unavailable ? `<span class="hm-unavail-badge">!</span>` : "";
+          return `<button type="button" class="hm-day-btn hm-lvl-${d.level} ${silCls} ${unavailCls}" data-month="${m.month}" data-date="${d.date}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${badge}</button>`;
         })
         .join("");
 
@@ -352,8 +381,13 @@ function renderMonthHeatmap(data) {
         .map((hr) => {
           const isSelHr =
             hmState.selectedDate === dayObj.date && hmState.selectedHour === hr.hour ? "selected-hour" : "";
-          const tip = `${dayObj.date} ${String(hr.hour).padStart(2, "0")}:00–${String((hr.hour + 1) % 24).padStart(2, "0")}:00 • ${hr.minutes.toFixed(1)} min (${hr.chunks} chunk${hr.chunks === 1 ? "" : "s"})`;
-          return `<button type="button" class="hm-hour-cell hm-lvl-${hr.level} ${isSelHr}" data-day="${dayObj.date}" data-hour="${hr.hour}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}"></button>`;
+          const silCls = hr.all_silence ? "hm-all-silence hm-has-silence" : (hr.has_silence ? "hm-has-silence" : "");
+          const unavailCls = hr.has_unavailable ? "hm-has-unavailable" : "";
+          const silNote = hr.has_silence ? ` • Silence: ${hr.silence_minutes.toFixed(1)}m` : "";
+          const unavailNote = hr.has_unavailable ? ` • ⚠ Unavailable: ${(hr.no_audio_seconds / 60).toFixed(1)}m` : "";
+          const tip = `${dayObj.date} ${String(hr.hour).padStart(2, "0")}:00–${String((hr.hour + 1) % 24).padStart(2, "0")}:00 • ${hr.minutes.toFixed(1)} min (${hr.chunks} chunk${hr.chunks === 1 ? "" : "s"})${silNote}${unavailNote}`;
+          const badge = hr.has_unavailable ? `<span class="hm-unavail-badge">!</span>` : "";
+          return `<button type="button" class="hm-hour-cell hm-lvl-${hr.level} ${silCls} ${unavailCls} ${isSelHr}" data-day="${dayObj.date}" data-hour="${hr.hour}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${badge}</button>`;
         })
         .join("");
       const dayLabel = `${String(dayObj.day).padStart(2, "0")} ${dayObj.weekday}`;
@@ -423,11 +457,17 @@ function renderDayDetail(data, selectedHour = null) {
     .map((h) => {
       const pct = Math.min(100, Math.round((h.minutes / 60.0) * 100));
       const activeCls = selectedHour === h.hour ? "active" : "";
-      const tip = `${h.label}: ${h.minutes.toFixed(1)} min (${h.files.length} file${h.files.length === 1 ? "" : "s"})`;
+      const silNote = h.has_silence ? ` • Silence ${h.silence_minutes.toFixed(1)}m` : "";
+      const unavailNote = h.has_unavailable ? ` • ⚠ Signal unavailable` : "";
+      const tip = `${h.label}: ${h.minutes.toFixed(1)} min (${h.files.length} file${h.files.length === 1 ? "" : "s"})${silNote}${unavailNote}`;
+      const silDot = h.has_silence ? `<span title="Contains silence" style="color:var(--ok);font-weight:900;font-size:11px;line-height:1">&bull;</span>` : `<span style="font-size:11px;line-height:1;visibility:hidden">&bull;</span>`;
+      const unavailMark = h.has_unavailable ? `<span title="Signal unavailable" style="color:var(--err);font-weight:900;font-size:10px;line-height:1">!</span>` : "";
+      const fillCls = h.all_silence ? "hm-all-silence" : `hm-lvl-${h.level}`;
       return `
         <div class="hm-bar-col ${activeCls}" data-bar-hour="${h.hour}" role="button" tabindex="0" title="${escapeHtml(tip)}">
-          <div class="hm-bar-track">
-            <div class="hm-bar-fill hm-lvl-${h.level}" style="height:${h.seconds > 0 ? Math.max(8, pct) : 0}%"></div>
+          <div style="display:flex;gap:2px;align-items:center">${silDot}${unavailMark}</div>
+          <div class="hm-bar-track ${h.has_unavailable ? "hm-has-unavailable" : ""}">
+            <div class="hm-bar-fill ${fillCls}" style="height:${h.seconds > 0 ? Math.max(8, pct) : 0}%"></div>
           </div>
           <span class="hm-bar-lbl">${String(h.hour).padStart(2, "0")}</span>
         </div>
@@ -489,7 +529,12 @@ function renderDayDetail(data, selectedHour = null) {
               (r) => `
             <tr>
               <td class="mono">${escapeHtml(r.hourLabel)}</td>
-              <td><span class="mono">${escapeHtml(r.filename)}</span> <span class="pill">${escapeHtml(r.format.toUpperCase())}</span></td>
+              <td>
+                <span class="mono">${escapeHtml(r.filename)}</span>
+                <span class="pill">${escapeHtml(r.format.toUpperCase())}</span>
+                ${r.has_silence ? `<span class="pill warn" title="Contains silence window">• Silence ${fmtDuration(r.silence_total_secs)}</span>` : ""}
+                ${r.has_unavailable ? `<span class="pill err" title="No audio signal detected">! Unavailable ${fmtDuration(r.no_audio_total_secs)}</span>` : ""}
+              </td>
               <td class="mono">${escapeHtml(r.start_time)} &ndash; ${escapeHtml(r.end_time)}</td>
               <td>${fmtDuration(r.overlap_secs)}</td>
               <td>
@@ -515,6 +560,21 @@ document.getElementById("hm-year-prev")?.addEventListener("click", () => loadYea
 document.getElementById("hm-year-next")?.addEventListener("click", () => loadYearHeatmap(hmState.year + 1));
 document.getElementById("hm-year-select")?.addEventListener("change", (e) => loadYearHeatmap(Number(e.target.value)));
 document.getElementById("hm-refresh-btn")?.addEventListener("click", () => refreshHeatmapCurrentView());
+document.getElementById("hm-analyze-btn")?.addEventListener("click", async (e) => {
+  const btn = e.target;
+  btn.disabled = true;
+  btn.textContent = "Scanning...";
+  try {
+    const res = await apiFetch("/api/heatmap/analyze", { method: "POST" });
+    showBanner(`Scanned ${res.analyzed_files} file(s): ${res.files_with_silence} with silence, ${res.files_with_unavailable} with dead signal.`, "ok");
+    refreshHeatmapCurrentView();
+  } catch (err) {
+    showBanner(`Scan failed: ${err.message}`, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Scan Silence";
+  }
+});
 document.getElementById("hm-back-year")?.addEventListener("click", () => loadYearHeatmap(hmState.year));
 document.getElementById("hm-month-prev")?.addEventListener("click", () => {
   const m = hmState.month === 1 ? 12 : hmState.month - 1;
@@ -1060,6 +1120,11 @@ async function loadConfig() {
     document.getElementById("cfg-auto-prune").checked = Boolean(r.auto_prune_oldest);
     document.getElementById("cfg-backend").value = r.backend_preference;
     document.getElementById("cfg-apply-mode").value = r.apply_mode;
+    const act = r.activity || {};
+    document.getElementById("cfg-silence-secs").value = act.silence_min_duration_secs ?? 60;
+    document.getElementById("cfg-silence-db").value = act.silence_threshold_db ?? -48;
+    document.getElementById("cfg-no-audio-secs").value = act.no_audio_timeout_secs ?? 15;
+    document.getElementById("cfg-dead-db").value = act.dead_signal_threshold_db ?? -82;
 
     document.getElementById("cfg-sample-rate").value = String(q.sample_rate);
     document.getElementById("cfg-bit-depth").value = String(q.bit_depth);
@@ -1097,6 +1162,12 @@ async function saveParameters(applyNow) {
       channels: Number(document.getElementById("cfg-channels").value),
       audio_format: document.getElementById("cfg-format").value,
       live_stream_bitrate_kbps: Number(document.getElementById("cfg-live-bitrate").value),
+    },
+    activity: {
+      silence_min_duration_secs: Number(document.getElementById("cfg-silence-secs").value),
+      silence_threshold_db: Number(document.getElementById("cfg-silence-db").value),
+      no_audio_timeout_secs: Number(document.getElementById("cfg-no-audio-secs").value),
+      dead_signal_threshold_db: Number(document.getElementById("cfg-dead-db").value),
     },
     auth_enabled: document.getElementById("cfg-auth-enabled").checked,
     auth_mode: document.getElementById("cfg-auth-mode").value,

@@ -11,7 +11,9 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
-from digirec.audio.integrity import inspect_audio_file
+from digirec.audio.activity import analyze_wav_activity
+from digirec.audio.integrity import inspect_audio_file, read_recording_metadata
+from digirec.config import AudioActivityConfig
 from digirec.web.state import DashboardServices
 
 router = APIRouter(prefix="/api/heatmap", tags=["heatmap"])
@@ -42,7 +44,6 @@ def _resolve_recording_window(file_path: Path, info: Any, mtime_epoch: float) ->
         start_dt = mtime_dt - timedelta(seconds=duration) if duration > 0 else mtime_dt
 
     if duration <= 0:
-        # At least show presence in the starting bucket when duration isn't cached yet
         end_dt = max(start_dt + timedelta(seconds=1), mtime_dt)
     else:
         end_dt = start_dt + timedelta(seconds=duration)
@@ -53,7 +54,6 @@ def _resolve_recording_window(file_path: Path, info: Any, mtime_epoch: float) ->
 
 
 def _day_intensity_level(seconds: float) -> int:
-    """Map total seconds recorded in a day to GitHub-style intensity level 0..4."""
     if seconds <= 0:
         return 0
     mins = seconds / 60.0
@@ -67,7 +67,6 @@ def _day_intensity_level(seconds: float) -> int:
 
 
 def _hour_intensity_level(seconds: float) -> int:
-    """Map seconds recorded inside one 60-min hour bucket to level 0..4."""
     if seconds <= 0:
         return 0
     mins = seconds / 60.0
@@ -80,8 +79,29 @@ def _hour_intensity_level(seconds: float) -> int:
     return 4
 
 
-def _scan_recording_windows(storage_root: Path, active_file: str | None = None) -> list[dict[str, Any]]:
-    """Safely scan storage_root recursively (respecting realpath jailing) for recording time spans."""
+def _needs_activity_analysis(sidecar: dict[str, Any], act_cfg: AudioActivityConfig) -> bool:
+    if "silence_spans" not in sidecar or "no_audio_spans" not in sidecar:
+        return True
+    if float(sidecar.get("silence_min_duration_secs", -1)) != float(act_cfg.silence_min_duration_secs):
+        return True
+    if float(sidecar.get("silence_threshold_db", 999)) != float(act_cfg.silence_threshold_db):
+        return True
+    if float(sidecar.get("no_audio_timeout_secs", -1)) != float(act_cfg.no_audio_timeout_secs):
+        return True
+    if float(sidecar.get("dead_signal_threshold_db", 999)) != float(act_cfg.dead_signal_threshold_db):
+        return True
+    return False
+
+
+def _scan_recording_windows(
+    storage_root: Path,
+    active_file: str | None = None,
+    *,
+    act_cfg: AudioActivityConfig | None = None,
+    auto_analyze_date: str | None = None,
+    auto_analyze_all: bool = False,
+) -> list[dict[str, Any]]:
+    """Safely scan storage_root recursively for recording spans, silence spans, and no-audio spans."""
     if not storage_root.exists() or not storage_root.is_dir():
         return []
 
@@ -104,14 +124,56 @@ def _scan_recording_windows(storage_root: Path, active_file: str | None = None) 
 
             st = real_file.stat()
             info = inspect_audio_file(real_file, use_ffprobe=False)
-            if info.integrity == "empty_stub" and str(real_file) != active_real:
+            is_active = bool(active_real and str(real_file) == active_real)
+            if info.integrity == "empty_stub" and not is_active:
                 continue
 
             start_dt, end_dt = _resolve_recording_window(real_file, info, st.st_mtime)
-            if active_real and str(real_file) == active_real:
+            if is_active:
                 now_local = datetime.now()
                 if now_local > end_dt:
                     end_dt = now_local
+
+            sidecar = read_recording_metadata(real_file)
+            if (
+                act_cfg is not None
+                and not is_active
+                and real_file.suffix.lower() == ".wav"
+                and (auto_analyze_all or (auto_analyze_date and start_dt.strftime("%Y-%m-%d") == auto_analyze_date))
+                and _needs_activity_analysis(sidecar, act_cfg)
+            ):
+                analyzed = analyze_wav_activity(
+                    real_file,
+                    silence_min_duration_secs=act_cfg.silence_min_duration_secs,
+                    silence_threshold_db=act_cfg.silence_threshold_db,
+                    no_audio_timeout_secs=act_cfg.no_audio_timeout_secs,
+                    dead_signal_threshold_db=act_cfg.dead_signal_threshold_db,
+                    cache_to_sidecar=True,
+                )
+                if analyzed:
+                    sidecar.update(analyzed)
+
+            silence_spans_abs: list[tuple[datetime, datetime]] = []
+            for sp in sidecar.get("silence_spans") or []:
+                s_off = float(sp.get("start_secs", 0.0))
+                e_off = float(sp.get("end_secs", 0.0))
+                if e_off > s_off:
+                    silence_spans_abs.append(
+                        (start_dt + timedelta(seconds=s_off), start_dt + timedelta(seconds=e_off))
+                    )
+
+            unavail_spans_abs: list[tuple[datetime, datetime, str]] = []
+            for sp in sidecar.get("no_audio_spans") or []:
+                s_off = float(sp.get("start_secs", 0.0))
+                e_off = float(sp.get("end_secs", 0.0))
+                if e_off > s_off:
+                    unavail_spans_abs.append(
+                        (
+                            start_dt + timedelta(seconds=s_off),
+                            start_dt + timedelta(seconds=e_off),
+                            str(sp.get("reason", "Audio unavailable")),
+                        )
+                    )
 
             rel_path = str(real_file.relative_to(root_real))
             records.append(
@@ -124,13 +186,16 @@ def _scan_recording_windows(storage_root: Path, active_file: str | None = None) 
                     "duration_secs": round((end_dt - start_dt).total_seconds(), 2),
                     "start_dt": start_dt,
                     "end_dt": end_dt,
+                    "silence_spans_abs": silence_spans_abs,
+                    "unavail_spans_abs": unavail_spans_abs,
+                    "silence_total_secs": float(sidecar.get("silence_total_secs", 0.0)),
+                    "no_audio_total_secs": float(sidecar.get("no_audio_total_secs", 0.0)),
                 }
             )
     return records
 
 
 def _iter_hour_slices(start_dt: datetime, end_dt: datetime):
-    """Yield (date_str, hour_int, overlap_seconds) across each local hour crossed."""
     cursor = start_dt.replace(minute=0, second=0, microsecond=0)
     while cursor < end_dt:
         bucket_end = cursor + timedelta(hours=1)
@@ -142,12 +207,34 @@ def _iter_hour_slices(start_dt: datetime, end_dt: datetime):
         cursor = bucket_end
 
 
+@router.post("/analyze")
+async def analyze_all_recordings(request: Request) -> dict[str, Any]:
+    """Scan all existing WAV files to populate silence and dead-mic heatmap spans."""
+    svc: DashboardServices = request.app.state.services
+    cfg = svc.get_config()
+    rec_status = svc.read_recorder_status(cfg)
+    records = _scan_recording_windows(
+        Path(cfg.recorder.storage_dir),
+        rec_status.get("current_file"),
+        act_cfg=cfg.recorder.activity,
+        auto_analyze_all=True,
+    )
+    silence_files = sum(1 for r in records if r["silence_total_secs"] > 0)
+    unavail_files = sum(1 for r in records if r["no_audio_total_secs"] > 0)
+    return {
+        "ok": True,
+        "analyzed_files": len(records),
+        "files_with_silence": silence_files,
+        "files_with_unavailable": unavail_files,
+    }
+
+
 @router.get("/year")
 async def get_year_heatmap(
     request: Request,
     year: int | None = Query(default=None, ge=1970, le=2100),
 ) -> dict[str, Any]:
-    """Return 12-month GitHub-style daily heatmap data for the selected year."""
+    """Return 12-month GitHub-style daily heatmap data including silence & unavailable markers."""
     svc: DashboardServices = request.app.state.services
     cfg = svc.get_config()
     rec_status = svc.read_recorder_status(cfg)
@@ -155,6 +242,8 @@ async def get_year_heatmap(
 
     years_found = {datetime.now().year}
     day_secs: dict[str, float] = defaultdict(float)
+    day_sil_secs: dict[str, float] = defaultdict(float)
+    day_unavail_secs: dict[str, float] = defaultdict(float)
     day_files: dict[str, set[str]] = defaultdict(set)
 
     for rec in records:
@@ -163,6 +252,12 @@ async def get_year_heatmap(
         for date_str, _hr, ov in _iter_hour_slices(rec["start_dt"], rec["end_dt"]):
             day_secs[date_str] += ov
             day_files[date_str].add(rec["rel_path"])
+        for s_start, s_end in rec["silence_spans_abs"]:
+            for date_str, _hr, ov in _iter_hour_slices(s_start, s_end):
+                day_sil_secs[date_str] += ov
+        for u_start, u_end, _reason in rec["unavail_spans_abs"]:
+            for date_str, _hr, ov in _iter_hour_slices(u_start, u_end):
+                day_unavail_secs[date_str] += ov
 
     target_year = year if year is not None else max(years_found)
     years_found.add(target_year)
@@ -173,7 +268,6 @@ async def get_year_heatmap(
 
     for m in range(1, 13):
         first_wd_mon0, days_in_month = calendar.monthrange(target_year, m)
-        # Sunday-first column offset (0=Sun..6=Sat) matching GitHub calendar grids
         first_sunday_offset = (first_wd_mon0 + 1) % 7
         days_list: list[dict[str, Any]] = []
         month_secs = 0.0
@@ -183,6 +277,8 @@ async def get_year_heatmap(
         for d in range(1, days_in_month + 1):
             date_str = f"{target_year:04d}-{m:02d}-{d:02d}"
             secs = round(day_secs.get(date_str, 0.0), 1)
+            sil_secs = round(day_sil_secs.get(date_str, 0.0), 1)
+            unavail_secs = round(day_unavail_secs.get(date_str, 0.0), 1)
             files_set = day_files.get(date_str, set())
             if secs > 0:
                 month_active_days += 1
@@ -196,6 +292,12 @@ async def get_year_heatmap(
                     "date": date_str,
                     "seconds": secs,
                     "minutes": round(secs / 60.0, 1),
+                    "silence_seconds": sil_secs,
+                    "silence_minutes": round(sil_secs / 60.0, 1),
+                    "has_silence": sil_secs > 0,
+                    "all_silence": secs > 0 and sil_secs >= (secs * 0.95),
+                    "no_audio_seconds": unavail_secs,
+                    "has_unavailable": unavail_secs > 0,
                     "chunks": len(files_set),
                     "level": _day_intensity_level(secs),
                 }
@@ -224,6 +326,7 @@ async def get_year_heatmap(
         "total_hours": round(year_total_secs / 3600.0, 2),
         "total_chunks": len(year_chunks_seen),
         "active_days": year_active_days,
+        "silence_min_duration_secs": cfg.recorder.activity.silence_min_duration_secs,
         "months": months_payload,
     }
 
@@ -234,7 +337,7 @@ async def get_month_heatmap(
     year: int = Query(..., ge=1970, le=2100),
     month: int = Query(..., ge=1, le=12),
 ) -> dict[str, Any]:
-    """Return a Day x 24-Hour heatmap matrix for a specific month."""
+    """Return a Day x 24-Hour heatmap matrix with silence & dead-mic availability markers."""
     svc: DashboardServices = request.app.state.services
     cfg = svc.get_config()
     rec_status = svc.read_recorder_status(cfg)
@@ -244,6 +347,8 @@ async def get_month_heatmap(
     month_prefix = f"{year:04d}-{month:02d}-"
 
     hour_secs: dict[tuple[str, int], float] = defaultdict(float)
+    hour_sil_secs: dict[tuple[str, int], float] = defaultdict(float)
+    hour_unavail_secs: dict[tuple[str, int], float] = defaultdict(float)
     hour_files: dict[tuple[str, int], set[str]] = defaultdict(set)
 
     for rec in records:
@@ -251,6 +356,14 @@ async def get_month_heatmap(
             if date_str.startswith(month_prefix):
                 hour_secs[(date_str, hr)] += ov
                 hour_files[(date_str, hr)].add(rec["rel_path"])
+        for s_start, s_end in rec["silence_spans_abs"]:
+            for date_str, hr, ov in _iter_hour_slices(s_start, s_end):
+                if date_str.startswith(month_prefix):
+                    hour_sil_secs[(date_str, hr)] += ov
+        for u_start, u_end, _reason in rec["unavail_spans_abs"]:
+            for date_str, hr, ov in _iter_hour_slices(u_start, u_end):
+                if date_str.startswith(month_prefix):
+                    hour_unavail_secs[(date_str, hr)] += ov
 
     days_payload: list[dict[str, Any]] = []
     month_total_secs = 0.0
@@ -261,19 +374,31 @@ async def get_month_heatmap(
         dt = datetime(year, month, d)
         date_str = dt.strftime("%Y-%m-%d")
         day_total = 0.0
+        day_sil_total = 0.0
+        day_unavail_total = 0.0
         day_chunks: set[str] = set()
         hours_list: list[dict[str, Any]] = []
 
         for hr in range(24):
             secs = round(hour_secs.get((date_str, hr), 0.0), 1)
+            sil_s = round(hour_sil_secs.get((date_str, hr), 0.0), 1)
+            unavail_s = round(hour_unavail_secs.get((date_str, hr), 0.0), 1)
             fset = hour_files.get((date_str, hr), set())
             day_total += secs
+            day_sil_total += sil_s
+            day_unavail_total += unavail_s
             day_chunks.update(fset)
             hours_list.append(
                 {
                     "hour": hr,
                     "seconds": secs,
                     "minutes": round(secs / 60.0, 1),
+                    "silence_seconds": sil_s,
+                    "silence_minutes": round(sil_s / 60.0, 1),
+                    "has_silence": sil_s > 0,
+                    "all_silence": secs > 0 and sil_s >= (secs * 0.95),
+                    "no_audio_seconds": unavail_s,
+                    "has_unavailable": unavail_s > 0,
                     "chunks": len(fset),
                     "level": _hour_intensity_level(secs),
                 }
@@ -290,6 +415,11 @@ async def get_month_heatmap(
                 "weekday": dt.strftime("%a"),
                 "total_seconds": round(day_total, 1),
                 "total_hours": round(day_total / 3600.0, 2),
+                "silence_seconds": round(day_sil_total, 1),
+                "has_silence": day_sil_total > 0,
+                "all_silence": day_total > 0 and day_sil_total >= (day_total * 0.95),
+                "no_audio_seconds": round(day_unavail_total, 1),
+                "has_unavailable": day_unavail_total > 0,
                 "chunks": len(day_chunks),
                 "level": _day_intensity_level(day_total),
                 "hours": hours_list,
@@ -305,6 +435,7 @@ async def get_month_heatmap(
         "total_hours": round(month_total_secs / 3600.0, 2),
         "total_chunks": len(month_chunks),
         "active_days": month_active_days,
+        "silence_min_duration_secs": cfg.recorder.activity.silence_min_duration_secs,
         "days": days_payload,
     }
 
@@ -313,8 +444,9 @@ async def get_month_heatmap(
 async def get_day_heatmap(
     request: Request,
     date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    auto_analyze: bool = Query(default=True),
 ) -> dict[str, Any]:
-    """Return 24-hour breakdown and matching recording files for a single day."""
+    """Return 24-hour breakdown, silence spans, and matching recording files for a day."""
     try:
         target_day = datetime.strptime(date, "%Y-%m-%d")
     except ValueError as exc:
@@ -323,9 +455,16 @@ async def get_day_heatmap(
     svc: DashboardServices = request.app.state.services
     cfg = svc.get_config()
     rec_status = svc.read_recorder_status(cfg)
-    records = _scan_recording_windows(Path(cfg.recorder.storage_dir), rec_status.get("current_file"))
+    records = _scan_recording_windows(
+        Path(cfg.recorder.storage_dir),
+        rec_status.get("current_file"),
+        act_cfg=cfg.recorder.activity,
+        auto_analyze_date=date if auto_analyze else None,
+    )
 
     hour_secs: dict[int, float] = defaultdict(float)
+    hour_sil_secs: dict[int, float] = defaultdict(float)
+    hour_unavail_secs: dict[int, float] = defaultdict(float)
     hour_files: dict[int, list[dict[str, Any]]] = defaultdict(list)
     day_chunks: set[str] = set()
 
@@ -343,22 +482,46 @@ async def get_day_heatmap(
                         "size_bytes": rec["size_bytes"],
                         "duration_secs": rec["duration_secs"],
                         "overlap_secs": round(ov, 1),
+                        "silence_total_secs": rec["silence_total_secs"],
+                        "no_audio_total_secs": rec["no_audio_total_secs"],
+                        "has_silence": rec["silence_total_secs"] > 0,
+                        "has_unavailable": rec["no_audio_total_secs"] > 0,
                         "start_time": rec["start_dt"].strftime("%H:%M:%S"),
                         "end_time": rec["end_dt"].strftime("%H:%M:%S"),
                     }
                 )
+        for s_start, s_end in rec["silence_spans_abs"]:
+            for date_str, hr, ov in _iter_hour_slices(s_start, s_end):
+                if date_str == date:
+                    hour_sil_secs[hr] += ov
+        for u_start, u_end, _reason in rec["unavail_spans_abs"]:
+            for date_str, hr, ov in _iter_hour_slices(u_start, u_end):
+                if date_str == date:
+                    hour_unavail_secs[hr] += ov
 
     hours_payload: list[dict[str, Any]] = []
     day_total = 0.0
+    day_sil_total = 0.0
+    day_unavail_total = 0.0
     for hr in range(24):
         secs = round(hour_secs.get(hr, 0.0), 1)
+        sil_s = round(hour_sil_secs.get(hr, 0.0), 1)
+        unavail_s = round(hour_unavail_secs.get(hr, 0.0), 1)
         day_total += secs
+        day_sil_total += sil_s
+        day_unavail_total += unavail_s
         hours_payload.append(
             {
                 "hour": hr,
                 "label": f"{hr:02d}:00 - {(hr + 1) % 24:02d}:00",
                 "seconds": secs,
                 "minutes": round(secs / 60.0, 1),
+                "silence_seconds": sil_s,
+                "silence_minutes": round(sil_s / 60.0, 1),
+                "has_silence": sil_s > 0,
+                "all_silence": secs > 0 and sil_s >= (secs * 0.95),
+                "no_audio_seconds": unavail_s,
+                "has_unavailable": unavail_s > 0,
                 "level": _hour_intensity_level(secs),
                 "files": hour_files.get(hr, []),
             }
@@ -369,6 +532,9 @@ async def get_day_heatmap(
         "weekday": target_day.strftime("%A"),
         "total_seconds": round(day_total, 1),
         "total_hours": round(day_total / 3600.0, 2),
+        "silence_seconds": round(day_sil_total, 1),
+        "no_audio_seconds": round(day_unavail_total, 1),
         "total_chunks": len(day_chunks),
+        "silence_min_duration_secs": cfg.recorder.activity.silence_min_duration_secs,
         "hours": hours_payload,
     }

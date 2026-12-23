@@ -38,6 +38,7 @@
         <div class="stat-label">Capture Device</div>
         <div class="stat-val" id="stat-device">--</div>
         <div class="stat-sub" id="stat-backend">--</div>
+        <div style="margin-top:6px"><span class="pill" id="stat-signal-pill">Signal: --</span></div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Storage Free</div>
@@ -76,6 +77,10 @@
             <span class="hm-cell hm-lvl-4" title="Continuous activity"></span>
           </span>
           <span class="muted">More</span>
+          <span class="hm-cell hm-legend-dot hm-has-silence" title="Audio recorded, includes silence"></span>
+          <span class="muted" id="hm-legend-silence-lbl">Silence (&ge;60s)</span>
+          <span class="hm-cell hm-legend-unavail" title="No audio signal coming from device">!</span>
+          <span class="muted">No Audio / Mic Off</span>
         </div>
       </div>
 
@@ -87,6 +92,7 @@
             <select id="hm-year-select" aria-label="Select year" style="padding:6px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-weight:600"></select>
             <button id="hm-year-next" class="btn sm" type="button">Next &rarr;</button>
             <button id="hm-refresh-btn" class="btn sm" type="button">Refresh</button>
+            <button id="hm-analyze-btn" class="btn sm" type="button" title="Scan existing WAV recordings for silence and dead-mic intervals">Scan Silence</button>
           </div>
           <div class="hm-summary" id="hm-year-summary"></div>
         </div>
@@ -349,6 +355,22 @@
               <option value="next_chunk">Apply on Next Chunk Rollover</option>
               <option value="immediate">Immediate Chunk Restart</option>
             </select>
+          </div>
+          <div class="field">
+            <label for="cfg-silence-secs">Silence Window Duration (seconds)</label>
+            <input id="cfg-silence-secs" type="number" min="5" max="3600" required />
+          </div>
+          <div class="field">
+            <label for="cfg-silence-db">Silence Threshold (dBFS)</label>
+            <input id="cfg-silence-db" type="number" min="-85" max="-10" step="1" required />
+          </div>
+          <div class="field">
+            <label for="cfg-no-audio-secs">No-Audio / Mic-Dead Timeout (seconds)</label>
+            <input id="cfg-no-audio-secs" type="number" min="3" max="300" required />
+          </div>
+          <div class="field">
+            <label for="cfg-dead-db">Dead-Signal Floor (dBFS)</label>
+            <input id="cfg-dead-db" type="number" min="-96" max="-55" step="1" required />
           </div>
         </div>
 
