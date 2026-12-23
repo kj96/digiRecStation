@@ -538,6 +538,8 @@ class RecorderDaemon:
                     if not self._stop_event.is_set():
                         unexpected_disconnect = True
                         err_msg = stderr_txt or f"Capture stream ended unexpectedly (code {rc})"
+                        if "Device or resource busy" in err_msg:
+                            err_msg += " — PipeWire/PulseAudio may hold the device; use backend_preference='auto' or stop conflicting audio clients."
                     break
                 self._write_pcm_block(chunk, wav_handle, enc_proc)
             self._write_heartbeat()
@@ -605,7 +607,7 @@ class RecorderDaemon:
                 self.status.deleted_stubs += 1
                 logger.info("Deleted empty WAV stub: %s", output_path.name)
                 return
-            if res.repaired:
+            if recovered:
                 self.status.recovered_chunks += 1
             self.status.completed_chunks += 1
             write_recording_metadata(
@@ -619,10 +621,11 @@ class RecorderDaemon:
                     "channels": quality.channels,
                     "bit_depth": quality.bit_depth,
                     "duration_secs": res.duration_secs,
-                    "recovered": recovered or res.repaired,
+                    "recovered": recovered,
                 },
             )
-            logger.info("Finalized %s (%s bytes, %s)", output_path.name, res.size_bytes, res.action)
+            state_label = "recovered" if recovered else "finalized"
+            logger.info("Finalized %s (%s bytes, %s)", output_path.name, res.size_bytes, state_label)
         else:
             size = output_path.stat().st_size
             if size == 0:
