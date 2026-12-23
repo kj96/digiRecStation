@@ -53,6 +53,13 @@ journalctl -u digirec-recorder -u digirec-dashboard -n 100 --no-pager
 
 # Repair a truncated WAV manually
 /opt/digiRecStation/.venv/bin/digirec-ctl repair /home/ka/.recordings/digiv1.1/recording_example.wav
+
+
+# RESTART
+# Restart both services and verify
+sudo systemctl restart digirec-recorder digirec-dashboard
+sudo systemctl status digirec-recorder digirec-dashboard --no-pager
+curl -fsS http://127.0.0.1:8080/
 ```
 
 ## Documentation
