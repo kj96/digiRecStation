@@ -309,11 +309,14 @@ def test_html_dashboard_and_login_pages(tmp_path: Path) -> None:
     client, _, _ = _make_client(tmp_path, auth_enabled=False)
     r_index = client.get("/")
     assert r_index.status_code == 200
+    assert r_index.headers.get("Cache-Control") == "no-store"
     assert "digiRecStation Dashboard" in r_index.text
-    assert "/static/app.js" in r_index.text
+    assert "/static/app.js?v=" in r_index.text
     assert "digirec_csrf" in r_index.cookies
     assert client.get("/static/styles.css").status_code == 200
-    assert client.get("/static/app.js").status_code == 200
+    r_js = client.get("/static/app.js")
+    assert r_js.status_code == 200
+    assert r_js.headers.get("Cache-Control") == "no-cache"
 
     auth_client, _, _ = _make_client(tmp_path / "auth", auth_enabled=True)
     r_redir = auth_client.get("/", follow_redirects=False)

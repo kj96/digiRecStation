@@ -66,20 +66,27 @@ def test_dc_removed_flatline_and_tracker_thresholds() -> None:
     tracker.feed_pcm(_quiet_room_pcm(0.5), 15.0)
     tracker.feed_pcm(_quiet_room_pcm(0.5), 25.0)
     assert tracker.audio_input_state == "silent"
+    # Sustained loud audio (>= 0.6s grace) returns state to active
     tracker.feed_pcm(_sine_pcm(0.5), 26.0)
+    tracker.feed_pcm(_sine_pcm(0.5), 26.8)
     assert tracker.audio_input_state == "active"
     assert len(tracker.silence_spans) == 0
 
-    # 3. Long silence window (26..92s = 66s >= 60s) -> recorded!
-    for t in range(30, 93, 5):
-        tracker.feed_pcm(_quiet_room_pcm(0.5), float(t))
-    tracker.feed_pcm(_sine_pcm(0.5), 93.0)
+    # 3. Long silence window (27..94s = 67s >= 60s), surviving a single 0.2s click at t=50s!
+    for t in range(30, 95, 5):
+        if t == 50:
+            tracker.feed_pcm(_sine_pcm(0.2), 50.0)
+            tracker.feed_pcm(_quiet_room_pcm(0.5), 50.3)
+        else:
+            tracker.feed_pcm(_quiet_room_pcm(0.5), float(t))
+    tracker.feed_pcm(_sine_pcm(0.5), 95.0)
+    tracker.feed_pcm(_sine_pcm(0.5), 95.8)
     assert len(tracker.silence_spans) == 1
     assert tracker.silence_spans[0].duration_secs >= 60.0
 
-    # 4. Dead mic / battery dead flatline (93..108s = 15s >= 10s timeout) -> unavailable!
-    tracker.feed_pcm(_flatline_dc_pcm(0.5), 100.0)
-    tracker.feed_pcm(_flatline_dc_pcm(0.5), 108.0)
+    # 4. Dead mic / battery dead flatline (96..112s >= 10s timeout) -> unavailable!
+    tracker.feed_pcm(_flatline_dc_pcm(0.5), 102.0)
+    tracker.feed_pcm(_flatline_dc_pcm(0.5), 112.0)
     assert tracker.audio_input_state == "unavailable"
 
     # 5. Stream stall check
@@ -216,3 +223,38 @@ def test_daemon_live_dead_mic_detection(tmp_path: Path) -> None:
     assert len(wavs) == 1
     meta = json.loads(wavs[0].with_name(f".{wavs[0].name}.meta.json").read_text(encoding="utf-8"))
     assert meta["no_audio_total_secs"] >= 3.0
+
+
+def test_live_status_spans_surface_in_heatmap_before_chunk_close(tmp_path: Path) -> None:
+    rec_dir = tmp_path / "recordings"
+    rt_dir = tmp_path / "run"
+    rec_dir.mkdir(parents=True)
+    rt_dir.mkdir(parents=True)
+    cfg_path = tmp_path / "config.yaml"
+
+    cfg = AppConfig(runtime_dir=str(rt_dir), log_dir=str(tmp_path / "logs"))
+    cfg.recorder.storage_dir = str(rec_dir)
+    save_config(cfg, cfg_path)
+
+    active_wav = rec_dir / "recording_20261224_050000.wav"
+    active_wav.write_bytes(build_wav_header(48000, 1, 16, 48000 * 2 * 10) + (b"\x01\x00" * 48000 * 10))
+    (rt_dir / "status.json").write_text(
+        json.dumps(
+            {
+                "state": "recording",
+                "current_file": str(active_wav),
+                "audio_input_state": "unavailable",
+                "live_silence_spans": [{"start_secs": 0.0, "end_secs": 70.0, "duration_secs": 70.0}],
+                "live_no_audio_spans": [{"start_secs": 70.0, "end_secs": 90.0, "duration_secs": 20.0, "reason": "dead"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    client = TestClient(create_app(config_path=cfg_path, mock_mode=True))
+    day = client.get("/api/heatmap/day?date=2026-12-24&auto_analyze=false").json()
+    hr5 = day["hours"][5]
+    assert hr5["has_silence"] is True
+    assert hr5["has_unavailable"] is True
+    assert hr5["silence_seconds"] >= 70.0
+    assert hr5["no_audio_seconds"] >= 20.0

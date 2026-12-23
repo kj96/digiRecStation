@@ -50,3 +50,33 @@ Leave the station recording continuously (`48000 Hz`, `S16_LE`, mono, 30-min chu
 watch -n 60 'ps -eo pid,comm,rss,%mem,%cpu --sort=-rss | head -n 10; vcgencmd measure_temp 2>/dev/null || cat /sys/class/thermal/thermal_zone0/temp'
 ```
 Confirm combined `digirec-recorder` + `digirec-web` RSS stays comfortably under ~120 MB on the 1 GB Pi 3B with zero memory growth over time.
+
+## 5. Raspberry Pi Live Debugging Commands
+When troubleshooting status updates, signal state, or UI caching on a running Raspberry Pi (`ssh -t ka@<pi-ip>`):
+
+```bash
+# 1. Check services, active recording process, and live status.json
+systemctl status digirec-recorder digirec-dashboard --no-pager
+cat /run/digirecstation/status.json
+
+# 2. Watch real-time signal state & dBFS every second
+watch -n 1 'python3 -c "import json; d=json.load(open(\"/run/digirecstation/status.json\")); print(d[\"state\"], d[\"audio_input_state\"], d[\"audio_level_db\"], \"sil:\", d[\"current_silence_secs\"], \"unavail:\", d[\"current_unavailable_secs\"])"'
+
+# 3. Sample live PCM frames directly from /run/digirecstation/live.sock
+/opt/digiRecStation/.venv/bin/python3 -c '
+import socket, struct
+from digirec.audio.activity import analyze_pcm_frame
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect("/run/digirecstation/live.sock")
+print(s.recv(256).split(b"\n", 1)[0].decode())
+for i in range(10):
+    n = struct.unpack(">I", s.recv(4))[0]
+    buf = b""
+    while len(buf) < n: buf += s.recv(n - len(buf))
+    print(i, analyze_pcm_frame(buf, 16))
+'
+
+# 4. Inspect API responses & logs
+curl -sS http://127.0.0.1:8080/api/status
+journalctl -u digirec-recorder -u digirec-dashboard -n 50 --no-pager
+```
