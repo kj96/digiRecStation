@@ -19,13 +19,14 @@ import threading
 import time
 from typing import Any
 
+from digirec.audio.activity import AudioActivityTracker
 from digirec.audio.backends import build_capture_command, build_encoder_command
 from digirec.audio.integrity import (
     build_wav_header,
     repair_wav_header,
     write_recording_metadata,
 )
-from digirec.audio.live_stream import LiveStreamServer, compute_pcm_levels
+from digirec.audio.live_stream import LiveStreamServer
 from digirec.config import (
     AppConfig,
     atomic_write_text,
@@ -57,6 +58,10 @@ class RecorderStatus:
     audio_level_db: float = -96.0
     rms_norm: float = 0.0
     peak_norm: float = 0.0
+    audio_input_state: str = "idle"  # idle, active, silent, unavailable
+    audio_input_reason: str | None = None
+    current_silence_secs: float = 0.0
+    current_unavailable_secs: float = 0.0
     audio_format: str = "wav"
     sample_rate: int = 48000
     channels: int = 1
@@ -362,6 +367,17 @@ class RecorderDaemon:
         start_mono = time.monotonic()
         unexpected_disconnect = False
         err_msg: str | None = None
+        act_cfg = self.config.recorder.activity
+        activity = AudioActivityTracker(
+            silence_min_duration_secs=act_cfg.silence_min_duration_secs,
+            silence_threshold_db=act_cfg.silence_threshold_db,
+            no_audio_timeout_secs=act_cfg.no_audio_timeout_secs,
+            dead_signal_threshold_db=act_cfg.dead_signal_threshold_db,
+        )
+        self.status.audio_input_state = "active"
+        self.status.audio_input_reason = None
+        self.status.current_silence_secs = 0.0
+        self.status.current_unavailable_secs = 0.0
 
         try:
             if ext == "wav":
@@ -384,11 +400,11 @@ class RecorderDaemon:
 
             if device.backend == "mock":
                 err_msg, unexpected_disconnect = self._pump_mock_pcm(
-                    wav_handle, enc_proc, max_secs, start_mono
+                    wav_handle, enc_proc, max_secs, start_mono, activity
                 )
             else:
                 err_msg, unexpected_disconnect, cap_proc = self._pump_subprocess_pcm(
-                    device, wav_handle, enc_proc, max_secs, start_mono
+                    device, wav_handle, enc_proc, max_secs, start_mono, activity
                 )
 
         except OSError as exc:
@@ -417,18 +433,26 @@ class RecorderDaemon:
                     enc_proc.wait(timeout=2)
                 self._active_encoder_proc = None
 
+            activity_summary = activity.finalize(
+                total_duration_secs=round(max(self.status.chunk_elapsed_secs, time.monotonic() - start_mono), 2)
+            )
             self._finalize_chunk_file(
                 output_path,
                 ext=ext,
                 started_iso=started_iso,
                 device=device,
                 recovered=unexpected_disconnect,
+                activity_summary=activity_summary,
             )
             self.status.current_file = None
             self.status.chunk_elapsed_secs = 0.0
             self.status.audio_level_db = -96.0
             self.status.rms_norm = 0.0
             self.status.peak_norm = 0.0
+            self.status.audio_input_state = "idle"
+            self.status.audio_input_reason = None
+            self.status.current_silence_secs = 0.0
+            self.status.current_unavailable_secs = 0.0
             self._rollover_event.clear()
 
         if unexpected_disconnect:
@@ -442,6 +466,7 @@ class RecorderDaemon:
         enc_proc: subprocess.Popen[bytes] | None,
         max_secs: int,
         start_mono: float,
+        activity: AudioActivityTracker,
     ) -> tuple[str | None, bool]:
         quality = self.config.recorder.quality
         # 50 ms frame block for responsive VU meter and low CPU usage
@@ -469,14 +494,14 @@ class RecorderDaemon:
                 quality.bit_depth,
                 self._phase,
             )
-            self._write_pcm_block(pcm, wav_handle, enc_proc)
             pcm_written += len(pcm)
-            self.status.chunk_elapsed_secs = round(
+            elapsed_calc = (
                 (pcm_written / float(quality.sample_rate * quality.channels * (quality.bit_depth // 8)))
                 if self.fast_mock
-                else (time.monotonic() - start_mono),
-                1,
+                else (time.monotonic() - start_mono)
             )
+            self.status.chunk_elapsed_secs = round(elapsed_calc, 1)
+            self._write_pcm_block(pcm, wav_handle, enc_proc, activity, elapsed_calc)
             self._write_heartbeat()
             if not self.fast_mock:
                 time.sleep(block_secs)
@@ -489,6 +514,7 @@ class RecorderDaemon:
         enc_proc: subprocess.Popen[bytes] | None,
         max_secs: int,
         start_mono: float,
+        activity: AudioActivityTracker,
     ) -> tuple[str | None, bool, subprocess.Popen[bytes] | None]:
         quality = self.config.recorder.quality
         use_plughw = (
@@ -541,7 +567,12 @@ class RecorderDaemon:
                         if "Device or resource busy" in err_msg:
                             err_msg += " — PipeWire/PulseAudio may hold the device; use backend_preference='auto' or stop conflicting audio clients."
                     break
-                self._write_pcm_block(chunk, wav_handle, enc_proc)
+                self._write_pcm_block(chunk, wav_handle, enc_proc, activity, elapsed)
+            else:
+                activity.check_stall(elapsed)
+                self.status.audio_input_state = activity.audio_input_state
+                self.status.audio_input_reason = activity.audio_input_reason
+                self.status.current_unavailable_secs = activity.current_unavailable_secs
             self._write_heartbeat()
 
         return err_msg, unexpected_disconnect, cap_proc
@@ -551,6 +582,8 @@ class RecorderDaemon:
         pcm: bytes,
         wav_handle: Any,
         enc_proc: subprocess.Popen[bytes] | None,
+        activity: AudioActivityTracker,
+        elapsed_secs: float,
     ) -> None:
         quality = self.config.recorder.quality
         if wav_handle is not None:
@@ -567,10 +600,14 @@ class RecorderDaemon:
             except BrokenPipeError:
                 raise OSError("FFmpeg encoder stdin closed unexpectedly")
 
-        rms, peak, db = compute_pcm_levels(pcm, quality.bit_depth)
-        self.status.rms_norm = rms
-        self.status.peak_norm = peak
-        self.status.audio_level_db = db
+        metrics = activity.feed_pcm(pcm, elapsed_secs, bit_depth=quality.bit_depth)
+        self.status.rms_norm = metrics.rms_norm
+        self.status.peak_norm = metrics.peak_norm
+        self.status.audio_level_db = metrics.ac_rms_db
+        self.status.audio_input_state = activity.audio_input_state
+        self.status.audio_input_reason = activity.audio_input_reason
+        self.status.current_silence_secs = activity.current_silence_secs
+        self.status.current_unavailable_secs = activity.current_unavailable_secs
         # Non-blocking fan-out: zero impact on disk recording if 0 or N listeners
         self.live_server.publish(pcm)
 
@@ -596,11 +633,13 @@ class RecorderDaemon:
         started_iso: str,
         device: CaptureDevice,
         recovered: bool,
+        activity_summary: dict[str, Any] | None = None,
     ) -> None:
         quality = self.config.recorder.quality
         if not output_path.exists():
             return
 
+        act = activity_summary or {}
         if ext == "wav":
             res = repair_wav_header(output_path, delete_stub=True)
             if res.action == "deleted_stub":
@@ -622,6 +661,7 @@ class RecorderDaemon:
                     "bit_depth": quality.bit_depth,
                     "duration_secs": res.duration_secs,
                     "recovered": recovered,
+                    **act,
                 },
             )
             state_label = "recovered" if recovered else "finalized"
@@ -649,6 +689,7 @@ class RecorderDaemon:
                     "channels": quality.channels,
                     "bit_depth": quality.bit_depth,
                     "recovered": recovered,
+                    **act,
                 },
             )
             logger.info("Finalized %s (%s bytes)", output_path.name, size)

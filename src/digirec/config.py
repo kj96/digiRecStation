@@ -130,6 +130,15 @@ class DashboardConfig(BaseModel):
     allow_delete: bool = True
 
 
+class AudioActivityConfig(BaseModel):
+    """Configurable silence window and dead-mic / no-audio detection thresholds."""
+
+    silence_min_duration_secs: int = Field(default=60, ge=5, le=3600)
+    silence_threshold_db: float = Field(default=-48.0, ge=-85.0, le=-10.0)
+    no_audio_timeout_secs: int = Field(default=15, ge=3, le=300)
+    dead_signal_threshold_db: float = Field(default=-82.0, ge=-96.0, le=-55.0)
+
+
 class RecorderConfig(BaseModel):
     """Recorder daemon configuration."""
 
@@ -145,6 +154,7 @@ class RecorderConfig(BaseModel):
     backend_preference: Literal["auto", "alsa", "pipewire", "pulseaudio", "mock"] = "auto"
     apply_mode: Literal["next_chunk", "immediate"] = "next_chunk"
     quality: AudioQualityConfig = Field(default_factory=AudioQualityConfig)
+    activity: AudioActivityConfig = Field(default_factory=AudioActivityConfig)
 
     @property
     def chunk_duration_secs(self) -> int:
