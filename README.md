@@ -12,7 +12,8 @@ Always-on, headless USB and wireless audio recording station with crash-safe chu
 - **Zero-Interruption Live Stream Tee:** Non-blocking UNIX socket fan-out (`live.sock`) so opening, pausing, or dropping browser live-listen tabs or crashing the web server never interrupts disk recording.
 - **Stable Device Matching:** Resolves devices by persistent USB `VID:PID`, ALSA `CARD=<id>`, PipeWire/PulseAudio node name, or Bluetooth MAC—never volatile card indices (`hw:0,0`).
 - **LAN Web Dashboard (`digirec-dashboard.service`):**
-  - Live system health, chunk progress, disk free & estimated remaining hours, CPU/RAM/temp.
+  - Clean light/white Google-style UI (with optional dark mode toggle) and live system health header (chunk progress, disk free & estimated remaining hours, CPU/RAM/temp).
+  - **Activity Heatmap** (separate from Recordings): GitHub-style monthwise calendar view that drills down on month click into a 24-hour-by-day availability matrix and hourly recording breakdown.
   - Parameters editor for chunk duration, audio quality & heartbeat interval (`sample_rate`, `bit_depth`, `bitrate_kbps`, `channels`, `audio_format`, `heartbeat_secs`), storage path, and optional LAN authentication.
   - Audio Device Manager with primary/fallback assignment, validated USB `udev` rule registration, and BlueZ Bluetooth scan/pair/connect.
   - Live Audio Stream View with Web Audio PCM playback + real-time VU meter.
