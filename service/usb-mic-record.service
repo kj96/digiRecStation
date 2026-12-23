@@ -1,0 +1,26 @@
+[Unit]
+Description=Auto Record USB Mic
+
+[Service]
+Type=simple
+User=ka
+Environment="MAX_DURATION_MINS=30"
+ExecStart=/opt/digiRecStation/start_recording.sh
+KillSignal=SIGINT
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+
+
+
+#--  OLD v1  --
+#--------------
+#
+# [Unit]
+# Description=Auto Record USB Mic
+#
+# [Service]
+# Type=simple
+# ExecStart=/home/ka/start_recording.sh
+# User=ka
