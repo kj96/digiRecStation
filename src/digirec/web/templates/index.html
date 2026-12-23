@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <title>digiRecStation Dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>digiRecStation</h1>
+        <span class="pill" id="rec-state-pill"><span class="dot"></span><span id="rec-state-text">Loading</span></span>
+        <span class="muted mono">v{{ version }}</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn sm" id="theme-toggle" type="button">Light Mode</button>
+        {% if auth_enabled %}
+        <button class="btn sm" id="btn-logout" type="button">Log out ({{ username }})</button>
+        {% endif %}
+      </div>
+    </header>
+
+    <div id="error-banner" class="banner err hidden" role="alert"></div>
+    <div id="action-banner" class="banner ok hidden" role="status"></div>
+
+    <section class="status-grid" aria-label="System and recording status">
+      <div class="stat-card">
+        <div class="stat-label">Active Chunk</div>
+        <div class="stat-val mono" id="stat-chunk-file">--</div>
+        <div class="stat-sub" id="stat-chunk-time">--</div>
+        <div class="progress-track"><div class="progress-fill" id="chunk-progress"></div></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Capture Device</div>
+        <div class="stat-val" id="stat-device">--</div>
+        <div class="stat-sub" id="stat-backend">--</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Storage Free</div>
+        <div class="stat-val" id="stat-disk">--</div>
+        <div class="stat-sub" id="stat-hours">--</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Host Health</div>
+        <div class="stat-val" id="stat-host">--</div>
+        <div class="stat-sub" id="stat-hb">--</div>
+      </div>
+    </section>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="files" type="button">Recordings</button>
+      <button class="tab-btn" data-tab="live" type="button">Live Listen</button>
+      <button class="tab-btn" data-tab="devices" type="button">Audio Devices</button>
+      <button class="tab-btn" data-tab="params" type="button">Parameters</button>
+    </nav>
+
+    <!-- TAB: RECORDINGS -->
+    <section id="tab-files" class="tab-panel card">
+      <div class="section-header">
+        <h2>Recordings Library</h2>
+        <div id="dir-breadcrumbs" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"></div>
+      </div>
+      <div class="toolbar">
+        <input id="filter-q" type="search" placeholder="Search filename or device..." />
+        <select id="filter-fmt">
+          <option value="">All Formats</option>
+          <option value="wav">WAV</option>
+          <option value="flac">FLAC</option>
+          <option value="mp3">MP3</option>
+          <option value="opus">Opus</option>
+        </select>
+        <select id="filter-integrity">
+          <option value="">All Integrity</option>
+          <option value="valid">Valid</option>
+          <option value="repaired">Repaired</option>
+          <option value="recovered">Recovered</option>
+          <option value="corrupt_header">Corrupt Header</option>
+        </select>
+        <input id="filter-from" type="date" title="From date" />
+        <input id="filter-to" type="date" title="To date" />
+        <select id="filter-sort">
+          <option value="mtime_desc">Newest First</option>
+          <option value="mtime_asc">Oldest First</option>
+          <option value="size_desc">Largest First</option>
+          <option value="name_asc">Name A-Z</option>
+        </select>
+        <button id="filter-apply" class="btn primary" type="button">Filter / Refresh</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Recording</th>
+              <th>Duration</th>
+              <th>Size</th>
+              <th>Audio</th>
+              <th>Integrity</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="files-tbody"></tbody>
+        </table>
+      </div>
+      <div id="files-pagination" style="display:flex;gap:8px;align-items:center;margin-top:12px"></div>
+    </section>
+
+    <!-- TAB: LIVE LISTEN -->
+    <section id="tab-live" class="tab-panel card hidden">
+      <div class="section-header">
+        <h2>Live Audio Stream</h2>
+        <span class="pill" id="live-conn-badge">Stopped</span>
+      </div>
+      <p class="muted">
+        Uses a non-blocking server tee. Starting, pausing, or closing this browser tab never interrupts disk recording.
+      </p>
+      <div class="vu-wrap">
+        <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+          <span>Input Level (VU)</span>
+          <span class="mono" id="vu-db-label">-96.0 dBFS</span>
+        </div>
+        <div class="vu-bar-outer"><div class="vu-bar-fill" id="vu-bar-fill"></div></div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px">
+        <button id="live-toggle-btn" class="btn primary" type="button">Start Live Listen</button>
+        <button id="live-mute-btn" class="btn" type="button">Mute</button>
+        <label>Gain <input id="live-gain" type="range" min="0" max="2" step="0.05" value="1" /></label>
+        <span class="mono muted" id="live-codec-info">PCM 48000 Hz • 16-bit</span>
+        <a class="btn sm" href="/api/stream/live" target="_blank" rel="noopener">Direct HTTP WAV Stream</a>
+      </div>
+    </section>
+
+    <!-- TAB: AUDIO DEVICES -->
+    <section id="tab-devices" class="tab-panel hidden">
+      <div class="grid-2">
+        <div class="card">
+          <div class="section-header">
+            <h2>Capture Devices</h2>
+            <span class="pill" id="dev-stack-badge">Audio Stack: --</span>
+          </div>
+          <p class="muted">
+            Primary: <span class="mono" id="dev-pref-display">--</span> &nbsp;|&nbsp;
+            Fallback: <span class="mono" id="dev-fb-display">--</span>
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Device</th><th>Backend</th><th>Status</th><th>Select</th></tr>
+              </thead>
+              <tbody id="devices-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="card">
+            <div class="section-header"><h2>Register USB Audio Device (udev)</h2></div>
+            <form id="usb-register-form" class="form-grid">
+              <div class="field">
+                <label for="usb-label">Friendly Label</label>
+                <input id="usb-label" required placeholder="Digitek Wireless Mic" />
+              </div>
+              <div class="field">
+                <label for="usb-vidpid">USB VID:PID</label>
+                <input id="usb-vidpid" required pattern="[0-9a-fA-F]{4}:[0-9a-fA-F]{4}" placeholder="4c4a:4155" />
+              </div>
+              <div class="field">
+                <label for="usb-cardid">ALSA Card ID (Optional)</label>
+                <input id="usb-cardid" placeholder="Device" />
+              </div>
+              <div class="checkbox-row">
+                <input id="usb-set-pref" type="checkbox" checked />
+                <label for="usb-set-pref">Set as primary capture device</label>
+              </div>
+              <div>
+                <button class="btn primary" type="submit">Add & Update udev Rules</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="section-header">
+              <h2>Bluetooth Microphones (BlueZ)</h2>
+              <button id="bt-scan-btn" class="btn sm" type="button">Scan Bluetooth</button>
+            </div>
+            <div id="bt-status-msg" class="banner">Checking Bluetooth...</div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Device</th><th>State</th><th>Action</th></tr></thead>
+                <tbody id="bt-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: PARAMETERS -->
+    <section id="tab-params" class="tab-panel card hidden">
+      <div class="section-header">
+        <h2>Station Parameters & Audio Quality ("Beats")</h2>
+      </div>
+      <div id="format-power-note" class="banner ok"></div>
+      <form id="params-form">
+        <div class="form-grid">
+          <div class="field">
+            <label for="cfg-max-duration">Chunk Duration (minutes)</label>
+            <input id="cfg-max-duration" type="number" min="1" max="1440" required />
+          </div>
+          <div class="field">
+            <label for="cfg-heartbeat">Heartbeat Interval (seconds)</label>
+            <input id="cfg-heartbeat" type="number" min="1" max="300" required />
+          </div>
+          <div class="field">
+            <label for="cfg-format">Audio Format</label>
+            <select id="cfg-format">
+              <option value="wav">WAV (PCM - Best Power-Loss Safety)</option>
+              <option value="flac">FLAC (Lossless Compressed)</option>
+              <option value="mp3">MP3 (FFmpeg)</option>
+              <option value="opus">Opus / Ogg (FFmpeg)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-sample-rate">Sample Rate (Hz)</label>
+            <select id="cfg-sample-rate">
+              <option value="8000">8000</option>
+              <option value="16000">16000</option>
+              <option value="22050">22050</option>
+              <option value="32000">32000</option>
+              <option value="44100">44100</option>
+              <option value="48000">48000</option>
+              <option value="96000">96000</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-bit-depth">PCM Bit Depth</label>
+            <select id="cfg-bit-depth">
+              <option value="16">16-bit (S16_LE)</option>
+              <option value="24">24-bit</option>
+              <option value="32">32-bit</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-bitrate">Compressed Bitrate (kbps)</label>
+            <input id="cfg-bitrate" type="number" min="32" max="512" required />
+          </div>
+          <div class="field">
+            <label for="cfg-channels">Channels</label>
+            <select id="cfg-channels">
+              <option value="1">1 (Mono)</option>
+              <option value="2">2 (Stereo)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-live-bitrate">Live Preview Bitrate (kbps)</label>
+            <input id="cfg-live-bitrate" type="number" min="24" max="320" required />
+          </div>
+          <div class="field" style="grid-column: span 2">
+            <label for="cfg-storage">Storage Directory</label>
+            <input id="cfg-storage" type="text" required />
+          </div>
+          <div class="field">
+            <label for="cfg-retention">Min Free Disk Threshold (MB)</label>
+            <input id="cfg-retention" type="number" min="50" max="100000" required />
+          </div>
+          <div class="field">
+            <label for="cfg-backend">Audio Backend Preference</label>
+            <select id="cfg-backend">
+              <option value="auto">Auto-detect (ALSA / PipeWire / Pulse)</option>
+              <option value="alsa">Direct ALSA</option>
+              <option value="pipewire">PipeWire</option>
+              <option value="pulseaudio">PulseAudio</option>
+              <option value="mock">Virtual Mock Source</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-apply-mode">Config Reload Behavior</label>
+            <select id="cfg-apply-mode">
+              <option value="next_chunk">Apply on Next Chunk Rollover</option>
+              <option value="immediate">Immediate Chunk Restart</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="checkbox-row">
+          <input id="cfg-auto-record" type="checkbox" />
+          <label for="cfg-auto-record">Auto-record when capture device is plugged in / available</label>
+        </div>
+        <div class="checkbox-row">
+          <input id="cfg-auto-prune" type="checkbox" />
+          <label for="cfg-auto-prune">Auto-prune oldest recordings when disk free falls below threshold</label>
+        </div>
+
+        <hr style="border:0;border-top:1px solid var(--border);margin:16px 0" />
+        <h3 style="margin:0 0 10px">Optional LAN Authentication</h3>
+        <div class="form-grid">
+          <div class="checkbox-row">
+            <input id="cfg-auth-enabled" type="checkbox" />
+            <label for="cfg-auth-enabled">Require LAN authentication</label>
+          </div>
+          <div class="field">
+            <label for="cfg-auth-mode">Auth Mode</label>
+            <select id="cfg-auth-mode">
+              <option value="password">Username & Password</option>
+              <option value="token">API Token Only</option>
+              <option value="both">Both Password & Token</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cfg-auth-user">Username</label>
+            <input id="cfg-auth-user" type="text" />
+          </div>
+          <div class="field">
+            <label for="cfg-auth-pass">New Password (leave blank to keep)</label>
+            <input id="cfg-auth-pass" type="password" minlength="6" autocomplete="new-password" />
+          </div>
+          <div class="field">
+            <label for="cfg-api-token">API Token</label>
+            <div style="display:flex;gap:6px">
+              <input id="cfg-api-token" type="text" readonly style="flex:1" />
+              <button id="btn-rotate-token" class="btn sm" type="button">Rotate</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:16px">
+          <button class="btn primary" type="submit">Save Settings (Next Chunk)</button>
+          <button id="btn-save-restart-chunk" class="btn" type="button">Apply &amp; Restart Chunk Now</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- BUILT-IN MEDIA PLAYER -->
+    <aside id="player-bar" class="player-bar hidden" aria-label="Recording playback">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>Playing: <span id="player-title" class="mono">--</span></strong>
+        <button class="btn sm" type="button" onclick="document.getElementById('player-bar').classList.add('hidden')">Close</button>
+      </div>
+      <div class="player-controls">
+        <audio id="media-audio" controls preload="metadata"></audio>
+        <button id="player-back-10" class="btn sm" type="button">-10s</button>
+        <button id="player-fwd-10" class="btn sm" type="button">+10s</button>
+        <select id="player-speed" aria-label="Playback speed">
+          <option value="0.75">0.75x</option>
+          <option value="1" selected>1.0x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2.0x</option>
+        </select>
+      </div>
+    </aside>
+  </div>
+
+  <!-- CONFIRMATION MODAL -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 id="modal-title" style="margin-top:0">Confirm</h3>
+      <p id="modal-body"></p>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button id="modal-cancel" class="btn" type="button">Cancel</button>
+        <button id="modal-confirm" class="btn primary" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

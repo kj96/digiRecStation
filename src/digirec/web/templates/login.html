@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <title>digiRecStation — Sign In</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <main class="card login-wrap">
+    <h1 style="margin-top:0">digiRecStation</h1>
+    <p class="muted">LAN dashboard authentication is enabled.</p>
+    <div id="login-err" class="banner err hidden"></div>
+    <form id="login-form" style="display:flex;flex-direction:column;gap:12px">
+      <div class="field">
+        <label for="login-user">Username</label>
+        <input id="login-user" value="admin" required autocomplete="username" />
+      </div>
+      <div class="field">
+        <label for="login-pass">Password</label>
+        <input id="login-pass" type="password" autocomplete="current-password" />
+      </div>
+      <div class="field">
+        <label for="login-tok">Or API Token</label>
+        <input id="login-tok" type="password" placeholder="Optional API token" />
+      </div>
+      <button class="btn primary" type="submit">Sign In</button>
+    </form>
+  </main>
+  <script type="module">
+    const form = document.getElementById("login-form");
+    const errEl = document.getElementById("login-err");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errEl.classList.add("hidden");
+      const m = document.cookie.match(/(^| )digirec_csrf=([^;]+)/);
+      const csrf = m ? decodeURIComponent(m[2]) : "";
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          username: document.getElementById("login-user").value,
+          password: document.getElementById("login-pass").value || null,
+          token: document.getElementById("login-tok").value || null,
+        }),
+      });
+      if (resp.ok) {
+        window.location.href = "/";
+      } else {
+        const d = await resp.json().catch(() => ({}));
+        errEl.textContent = d.detail || "Invalid credentials";
+        errEl.classList.remove("hidden");
+      }
+    });
+  </script>
+</body>
+</html>
