@@ -53,7 +53,7 @@ def analyze_pcm_frame(
     pcm_bytes: bytes,
     bit_depth: int = 16,
     *,
-    dead_signal_threshold_db: float = -82.0,
+    dead_signal_threshold_db: float = -78.0,
 ) -> PcmFrameMetrics:
     """Analyze PCM frame after removing DC offset to measure true signal energy & flatline."""
     if not pcm_bytes:
@@ -142,12 +142,14 @@ class AudioActivityTracker:
         silence_min_duration_secs: float = 60.0,
         silence_threshold_db: float = -48.0,
         no_audio_timeout_secs: float = 15.0,
-        dead_signal_threshold_db: float = -82.0,
+        dead_signal_threshold_db: float = -78.0,
+        break_grace_secs: float = 0.6,
     ) -> None:
         self.silence_min_duration_secs = float(silence_min_duration_secs)
         self.silence_threshold_db = float(silence_threshold_db)
         self.no_audio_timeout_secs = float(no_audio_timeout_secs)
         self.dead_signal_threshold_db = float(dead_signal_threshold_db)
+        self.break_grace_secs = float(break_grace_secs)
 
         self.audio_input_state: str = "active"  # "active", "silent", "unavailable"
         self.audio_input_reason: str | None = None
@@ -156,11 +158,13 @@ class AudioActivityTracker:
         self.current_unavailable_secs: float = 0.0
 
         self._silence_start: float | None = None
+        self._silence_break_start: float | None = None
         self._silence_db_sum: float = 0.0
         self._silence_samples: int = 0
         self._last_elapsed: float = 0.0
 
         self._last_live_signal_elapsed: float = 0.0
+        self._live_recovery_start: float | None = None
         self._last_pcm_elapsed: float = 0.0
         self._unavail_start: float | None = None
         self._unavail_reason: str = ""
@@ -179,8 +183,9 @@ class AudioActivityTracker:
         self._last_pcm_elapsed = elapsed_secs
         self._last_elapsed = elapsed_secs
 
-        # 1. Dead-link / battery-dead flatline detection
+        # 1. Dead-link / battery-dead flatline detection with brief click debounce
         if metrics.is_flatline:
+            self._live_recovery_start = None
             dead_dur = elapsed_secs - self._last_live_signal_elapsed
             if dead_dur >= self.no_audio_timeout_secs:
                 if self._unavail_start is None:
@@ -194,12 +199,24 @@ class AudioActivityTracker:
             else:
                 self.current_unavailable_secs = 0.0
         else:
-            self._close_unavail_if_open(elapsed_secs)
-            self._last_live_signal_elapsed = elapsed_secs
-            self.current_unavailable_secs = 0.0
+            if self._unavail_start is not None:
+                if self._live_recovery_start is None:
+                    self._live_recovery_start = elapsed_secs
+                if (elapsed_secs - self._live_recovery_start) >= self.break_grace_secs:
+                    self._close_unavail_if_open(self._live_recovery_start)
+                    self._last_live_signal_elapsed = elapsed_secs
+                    self._live_recovery_start = None
+                    self.current_unavailable_secs = 0.0
+                else:
+                    self.current_unavailable_secs = round(elapsed_secs - self._unavail_start, 1)
+            else:
+                self._last_live_signal_elapsed = elapsed_secs
+                self._live_recovery_start = None
+                self.current_unavailable_secs = 0.0
 
-        # 2. Configurable silence window detection (e.g., >= 60s below silence_threshold_db)
+        # 2. Configurable silence window detection with brief click debounce
         if metrics.ac_rms_db <= self.silence_threshold_db:
+            self._silence_break_start = None
             if self._silence_start is None:
                 self._silence_start = elapsed_secs
                 self._silence_db_sum = metrics.ac_rms_db
@@ -214,11 +231,21 @@ class AudioActivityTracker:
                     f"Quiet / silence ({self.current_silence_secs:.0f}s <= {self.silence_threshold_db:.0f} dBFS)"
                 )
         else:
-            self._close_silence_if_open(elapsed_secs)
-            self.current_silence_secs = 0.0
-            if self.audio_input_state != "unavailable":
-                self.audio_input_state = "active"
-                self.audio_input_reason = None
+            if self._silence_start is not None:
+                if self._silence_break_start is None:
+                    self._silence_break_start = elapsed_secs
+                if (elapsed_secs - self._silence_break_start) >= self.break_grace_secs:
+                    self._close_silence_if_open(self._silence_break_start)
+                    self._silence_break_start = None
+                    self.current_silence_secs = 0.0
+                    if self.audio_input_state != "unavailable":
+                        self.audio_input_state = "active"
+                        self.audio_input_reason = None
+            else:
+                self.current_silence_secs = 0.0
+                if self.audio_input_state != "unavailable":
+                    self.audio_input_state = "active"
+                    self.audio_input_reason = None
 
         return metrics
 
@@ -268,6 +295,32 @@ class AudioActivityTracker:
         self._unavail_start = None
         self._unavail_reason = ""
 
+    def snapshot(self, elapsed_secs: float | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Return completed plus currently qualifying live silence and unavailable spans."""
+        now_t = elapsed_secs if elapsed_secs is not None else self._last_elapsed
+        sil = [s.to_dict() for s in self.silence_spans]
+        if self._silence_start is not None and (now_t - self._silence_start) >= self.silence_min_duration_secs:
+            avg_db = round(self._silence_db_sum / max(1, self._silence_samples), 1)
+            sil.append(
+                SilenceSpan(
+                    start_secs=round(self._silence_start, 2),
+                    end_secs=round(now_t, 2),
+                    duration_secs=round(now_t - self._silence_start, 2),
+                    avg_db=avg_db,
+                ).to_dict()
+            )
+        unavail = [u.to_dict() for u in self.no_audio_spans]
+        if self._unavail_start is not None and (now_t - self._unavail_start) >= self.no_audio_timeout_secs:
+            unavail.append(
+                NoAudioSpan(
+                    start_secs=round(self._unavail_start, 2),
+                    end_secs=round(now_t, 2),
+                    duration_secs=round(now_t - self._unavail_start, 2),
+                    reason=self._unavail_reason,
+                ).to_dict()
+            )
+        return sil, unavail
+
     def finalize(self, total_duration_secs: float | None = None) -> dict[str, Any]:
         """Close open spans at chunk end and return summary dictionary."""
         end_t = total_duration_secs if total_duration_secs is not None else self._last_elapsed
@@ -293,7 +346,7 @@ def analyze_wav_activity(
     silence_min_duration_secs: float = 60.0,
     silence_threshold_db: float = -48.0,
     no_audio_timeout_secs: float = 15.0,
-    dead_signal_threshold_db: float = -82.0,
+    dead_signal_threshold_db: float = -78.0,
     cache_to_sidecar: bool = True,
 ) -> dict[str, Any] | None:
     """Scan a WAV file sequentially in 0.5s windows to detect silence and dead-mic spans."""
@@ -327,16 +380,17 @@ def analyze_wav_activity(
             dead_signal_threshold_db=dead_signal_threshold_db,
         )
 
-        # Read in 0.5-second frame blocks aligned to block_align
+        # Sample a compact 4KB slice every 0.5s using seek() to cut SD card read I/O on Pi 3B
         step_bytes = max(block_align, ((byte_rate // 2) // block_align) * block_align)
-        handle.seek(payload_offset)
-        bytes_read = 0
-        while True:
-            chunk = handle.read(step_bytes)
+        sample_bytes = min(step_bytes, max(block_align, (4096 // block_align) * block_align))
+        offset = 0
+        while offset < total_payload:
+            handle.seek(payload_offset + offset)
+            chunk = handle.read(sample_bytes)
             if not chunk:
                 break
-            bytes_read += len(chunk)
-            elapsed = bytes_read / float(byte_rate)
+            offset += step_bytes
+            elapsed = min(total_dur, offset / float(byte_rate))
             tracker.feed_pcm(chunk, elapsed, bit_depth=bit_depth)
 
     summary = tracker.finalize(total_duration_secs=round(total_dur, 2))

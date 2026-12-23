@@ -29,6 +29,8 @@ class DashboardServices:
     config_path: Path
     mock_mode: bool = False
     bt_manager: BluetoothManager = field(default_factory=BluetoothManager)
+    _platform_cache: HostPlatformInfo | None = field(default=None, init=False, repr=False)
+    _platform_cache_ts: float = field(default=0.0, init=False, repr=False)
 
     def get_config(self) -> AppConfig:
         return load_config(self.config_path)
@@ -37,7 +39,13 @@ class DashboardServices:
         return save_config(cfg, self.config_path)
 
     def get_platform(self) -> HostPlatformInfo:
-        return detect_platform()
+        import time
+
+        now = time.monotonic()
+        if self._platform_cache is None or (now - self._platform_cache_ts) >= 30.0:
+            self._platform_cache = detect_platform()
+            self._platform_cache_ts = now
+        return self._platform_cache
 
     def discover_devices(self, cfg: AppConfig) -> list[CaptureDevice]:
         plat = self.get_platform()

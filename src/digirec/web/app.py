@@ -42,6 +42,16 @@ _PUBLIC_PATHS = {
 }
 
 
+def _compute_asset_tag() -> str:
+    """Compute a short cache-busting tag from static JS/CSS mtimes."""
+    tags: list[int] = []
+    for name in ("app.js", "styles.css"):
+        p = _STATIC_DIR / name
+        if p.exists():
+            tags.append(int(p.stat().st_mtime))
+    return f"{__version__}-{max(tags) if tags else 0}"
+
+
 def create_app(
     config_path: Path | str | None = None,
     *,
@@ -92,6 +102,8 @@ def create_app(
 
             response = await call_next(request)
             response.headers["X-Correlation-ID"] = cid
+            if is_static:
+                response.headers.setdefault("Cache-Control", "no-cache")
             return response
         finally:
             correlation_id_var.reset(tok)
@@ -106,11 +118,13 @@ def create_app(
             "index.html",
             {
                 "version": __version__,
+                "asset_tag": _compute_asset_tag(),
                 "csrf_token": csrf_token,
                 "auth_enabled": cfg.dashboard.auth_enabled,
                 "username": cfg.dashboard.auth_username,
             },
         )
+        resp.headers["Cache-Control"] = "no-store"
         resp.set_cookie(
             key=CSRF_COOKIE_NAME,
             value=csrf_token,
@@ -129,8 +143,13 @@ def create_app(
         resp = templates.TemplateResponse(
             request,
             "login.html",
-            {"version": __version__, "csrf_token": csrf_token},
+            {
+                "version": __version__,
+                "asset_tag": _compute_asset_tag(),
+                "csrf_token": csrf_token,
+            },
         )
+        resp.headers["Cache-Control"] = "no-store"
         resp.set_cookie(
             key=CSRF_COOKIE_NAME,
             value=csrf_token,

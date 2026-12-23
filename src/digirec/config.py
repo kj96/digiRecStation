@@ -136,7 +136,7 @@ class AudioActivityConfig(BaseModel):
     silence_min_duration_secs: int = Field(default=60, ge=5, le=3600)
     silence_threshold_db: float = Field(default=-48.0, ge=-85.0, le=-10.0)
     no_audio_timeout_secs: int = Field(default=15, ge=3, le=300)
-    dead_signal_threshold_db: float = Field(default=-82.0, ge=-96.0, le=-55.0)
+    dead_signal_threshold_db: float = Field(default=-78.0, ge=-96.0, le=-55.0)
 
 
 class RecorderConfig(BaseModel):

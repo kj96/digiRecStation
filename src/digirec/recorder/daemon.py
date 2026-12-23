@@ -62,6 +62,8 @@ class RecorderStatus:
     audio_input_reason: str | None = None
     current_silence_secs: float = 0.0
     current_unavailable_secs: float = 0.0
+    live_silence_spans: list[dict[str, Any]] | None = None
+    live_no_audio_spans: list[dict[str, Any]] | None = None
     audio_format: str = "wav"
     sample_rate: int = 48000
     channels: int = 1
@@ -153,6 +155,7 @@ class RecorderDaemon:
         self._last_heartbeat_ts = 0.0
         self._last_flush_ts = 0.0
         self._phase = 0.0
+        self._active_tracker: AudioActivityTracker | None = None
 
     def _read_config_mtime(self) -> float:
         try:
@@ -204,6 +207,13 @@ class RecorderDaemon:
         self._last_heartbeat_ts = now
         self.status.last_heartbeat = datetime.now(timezone.utc).isoformat()
         self.status.live_listeners = self.live_server.client_count
+        if self._active_tracker is not None:
+            sil_sp, unavail_sp = self._active_tracker.snapshot()
+            self.status.live_silence_spans = sil_sp
+            self.status.live_no_audio_spans = unavail_sp
+        else:
+            self.status.live_silence_spans = []
+            self.status.live_no_audio_spans = []
         try:
             atomic_write_text(
                 self.status_path,
@@ -378,6 +388,9 @@ class RecorderDaemon:
         self.status.audio_input_reason = None
         self.status.current_silence_secs = 0.0
         self.status.current_unavailable_secs = 0.0
+        self.status.live_silence_spans = []
+        self.status.live_no_audio_spans = []
+        self._active_tracker = activity
 
         try:
             if ext == "wav":
@@ -444,6 +457,7 @@ class RecorderDaemon:
                 recovered=unexpected_disconnect,
                 activity_summary=activity_summary,
             )
+            self._active_tracker = None
             self.status.current_file = None
             self.status.chunk_elapsed_secs = 0.0
             self.status.audio_level_db = -96.0
@@ -453,6 +467,8 @@ class RecorderDaemon:
             self.status.audio_input_reason = None
             self.status.current_silence_secs = 0.0
             self.status.current_unavailable_secs = 0.0
+            self.status.live_silence_spans = []
+            self.status.live_no_audio_spans = []
             self._rollover_event.clear()
 
         if unexpected_disconnect:
@@ -573,10 +589,13 @@ class RecorderDaemon:
                 audio_elapsed = pcm_bytes_seen / float(byte_rate)
                 self._write_pcm_block(chunk, wav_handle, enc_proc, activity, audio_elapsed)
             else:
+                prev_st = self.status.audio_input_state
                 activity.check_stall(elapsed)
                 self.status.audio_input_state = activity.audio_input_state
                 self.status.audio_input_reason = activity.audio_input_reason
                 self.status.current_unavailable_secs = activity.current_unavailable_secs
+                if self.status.audio_input_state != prev_st:
+                    self._write_heartbeat(force=True)
             self._write_heartbeat()
 
         return err_msg, unexpected_disconnect, cap_proc
@@ -604,6 +623,7 @@ class RecorderDaemon:
             except BrokenPipeError:
                 raise OSError("FFmpeg encoder stdin closed unexpectedly")
 
+        prev_state = self.status.audio_input_state
         metrics = activity.feed_pcm(pcm, elapsed_secs, bit_depth=quality.bit_depth)
         self.status.rms_norm = metrics.rms_norm
         self.status.peak_norm = metrics.peak_norm
@@ -612,6 +632,8 @@ class RecorderDaemon:
         self.status.audio_input_reason = activity.audio_input_reason
         self.status.current_silence_secs = activity.current_silence_secs
         self.status.current_unavailable_secs = activity.current_unavailable_secs
+        if activity.audio_input_state != prev_state:
+            self._write_heartbeat(force=True)
         # Non-blocking fan-out: zero impact on disk recording if 0 or N listeners
         self.live_server.publish(pcm)
 

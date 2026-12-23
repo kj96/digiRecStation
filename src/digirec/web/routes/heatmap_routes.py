@@ -97,6 +97,7 @@ def _scan_recording_windows(
     storage_root: Path,
     active_file: str | None = None,
     *,
+    active_status: dict[str, Any] | None = None,
     act_cfg: AudioActivityConfig | None = None,
     auto_analyze_date: str | None = None,
     auto_analyze_all: bool = False,
@@ -135,7 +136,14 @@ def _scan_recording_windows(
                     end_dt = now_local
 
             sidecar = read_recording_metadata(real_file)
-            if (
+            if is_active and active_status:
+                live_sil = active_status.get("live_silence_spans") or []
+                live_unavail = active_status.get("live_no_audio_spans") or []
+                sidecar["silence_spans"] = live_sil
+                sidecar["no_audio_spans"] = live_unavail
+                sidecar["silence_total_secs"] = round(sum(float(x.get("duration_secs", 0)) for x in live_sil), 2)
+                sidecar["no_audio_total_secs"] = round(sum(float(x.get("duration_secs", 0)) for x in live_unavail), 2)
+            elif (
                 act_cfg is not None
                 and not is_active
                 and real_file.suffix.lower() == ".wav"
@@ -216,6 +224,7 @@ async def analyze_all_recordings(request: Request) -> dict[str, Any]:
     records = _scan_recording_windows(
         Path(cfg.recorder.storage_dir),
         rec_status.get("current_file"),
+        active_status=rec_status,
         act_cfg=cfg.recorder.activity,
         auto_analyze_all=True,
     )
@@ -238,7 +247,11 @@ async def get_year_heatmap(
     svc: DashboardServices = request.app.state.services
     cfg = svc.get_config()
     rec_status = svc.read_recorder_status(cfg)
-    records = _scan_recording_windows(Path(cfg.recorder.storage_dir), rec_status.get("current_file"))
+    records = _scan_recording_windows(
+        Path(cfg.recorder.storage_dir),
+        rec_status.get("current_file"),
+        active_status=rec_status,
+    )
 
     years_found = {datetime.now().year}
     day_secs: dict[str, float] = defaultdict(float)
@@ -341,7 +354,11 @@ async def get_month_heatmap(
     svc: DashboardServices = request.app.state.services
     cfg = svc.get_config()
     rec_status = svc.read_recorder_status(cfg)
-    records = _scan_recording_windows(Path(cfg.recorder.storage_dir), rec_status.get("current_file"))
+    records = _scan_recording_windows(
+        Path(cfg.recorder.storage_dir),
+        rec_status.get("current_file"),
+        active_status=rec_status,
+    )
 
     _, days_in_month = calendar.monthrange(year, month)
     month_prefix = f"{year:04d}-{month:02d}-"
@@ -458,6 +475,7 @@ async def get_day_heatmap(
     records = _scan_recording_windows(
         Path(cfg.recorder.storage_dir),
         rec_status.get("current_file"),
+        active_status=rec_status,
         act_cfg=cfg.recorder.activity,
         auto_analyze_date=date if auto_analyze else None,
     )

@@ -1124,7 +1124,7 @@ async function loadConfig() {
     document.getElementById("cfg-silence-secs").value = act.silence_min_duration_secs ?? 60;
     document.getElementById("cfg-silence-db").value = act.silence_threshold_db ?? -48;
     document.getElementById("cfg-no-audio-secs").value = act.no_audio_timeout_secs ?? 15;
-    document.getElementById("cfg-dead-db").value = act.dead_signal_threshold_db ?? -82;
+    document.getElementById("cfg-dead-db").value = act.dead_signal_threshold_db ?? -78;
 
     document.getElementById("cfg-sample-rate").value = String(q.sample_rate);
     document.getElementById("cfg-bit-depth").value = String(q.bit_depth);
