@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -11,12 +11,13 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
+        <div class="brand-mark" aria-hidden="true">dR</div>
         <h1>digiRecStation</h1>
         <span class="pill" id="rec-state-pill"><span class="dot"></span><span id="rec-state-text">Loading</span></span>
         <span class="muted mono">v{{ version }}</span>
       </div>
       <div class="topbar-actions">
-        <button class="btn sm" id="theme-toggle" type="button">Light Mode</button>
+        <button class="btn sm" id="theme-toggle" type="button">Dark Mode</button>
         {% if auth_enabled %}
         <button class="btn sm" id="btn-logout" type="button">Log out ({{ username }})</button>
         {% endif %}
@@ -51,14 +52,79 @@
     </section>
 
     <nav class="tabs" role="tablist">
-      <button class="tab-btn active" data-tab="files" type="button">Recordings</button>
+      <button class="tab-btn active" data-tab="heatmap" type="button">Activity Heatmap</button>
+      <button class="tab-btn" data-tab="files" type="button">Recordings</button>
       <button class="tab-btn" data-tab="live" type="button">Live Listen</button>
       <button class="tab-btn" data-tab="devices" type="button">Audio Devices</button>
       <button class="tab-btn" data-tab="params" type="button">Parameters</button>
     </nav>
 
-    <!-- TAB: RECORDINGS -->
-    <section id="tab-files" class="tab-panel card">
+    <!-- TAB: GITHUB-STYLE MONTHWISE & 24-HOUR HEATMAP -->
+    <section id="tab-heatmap" class="tab-panel card">
+      <div class="section-header">
+        <div>
+          <h2 id="hm-heading">Recording Activity Heatmap</h2>
+          <div class="muted" id="hm-subtitle">Select a month to inspect 24-hour recording availability by day and hour.</div>
+        </div>
+        <div class="hm-legend" aria-label="Activity intensity legend">
+          <span class="muted">Less</span>
+          <span class="hm-legend-cells">
+            <span class="hm-cell hm-lvl-0" title="No recording"></span>
+            <span class="hm-cell hm-lvl-1" title="Low activity"></span>
+            <span class="hm-cell hm-lvl-2" title="Moderate activity"></span>
+            <span class="hm-cell hm-lvl-3" title="High activity"></span>
+            <span class="hm-cell hm-lvl-4" title="Continuous activity"></span>
+          </span>
+          <span class="muted">More</span>
+        </div>
+      </div>
+
+      <!-- LEVEL 1: MONTHWISE YEAR GRID -->
+      <div id="hm-year-view">
+        <div class="hm-toolbar">
+          <div class="hm-controls">
+            <button id="hm-year-prev" class="btn sm" type="button">&larr; Prev</button>
+            <select id="hm-year-select" aria-label="Select year" style="padding:6px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-weight:600"></select>
+            <button id="hm-year-next" class="btn sm" type="button">Next &rarr;</button>
+            <button id="hm-refresh-btn" class="btn sm" type="button">Refresh</button>
+          </div>
+          <div class="hm-summary" id="hm-year-summary"></div>
+        </div>
+        <div id="hm-months-grid" class="hm-months-grid"></div>
+      </div>
+
+      <!-- LEVEL 2: MONTH DAYS x 24 HOURS MATRIX + DAY 24H DETAIL -->
+      <div id="hm-month-view" class="hidden">
+        <div class="hm-toolbar">
+          <div class="hm-controls">
+            <button id="hm-back-year" class="btn sm" type="button">&larr; All Months</button>
+            <button id="hm-month-prev" class="btn sm" type="button">&lsaquo; Prev Month</button>
+            <strong id="hm-month-title" style="padding:0 6px;font-size:1rem">--</strong>
+            <button id="hm-month-next" class="btn sm" type="button">Next Month &rsaquo;</button>
+          </div>
+          <div class="hm-summary" id="hm-month-summary"></div>
+        </div>
+
+        <div class="hm-matrix-wrap">
+          <div id="hm-matrix" class="hm-matrix"></div>
+        </div>
+
+        <div id="hm-day-detail" class="hm-day-detail hidden">
+          <div class="section-header" style="margin-bottom:6px">
+            <div>
+              <h3 id="hm-day-title" style="margin:0;font-size:1rem">--</h3>
+              <div class="muted" id="hm-day-meta"></div>
+            </div>
+            <button id="hm-open-recordings-btn" class="btn sm primary" type="button">Open Day in Recordings Tab</button>
+          </div>
+          <div id="hm-day-bars" class="hm-day-bars" aria-label="24-hour recording availability"></div>
+          <div id="hm-day-files"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: RECORDINGS (KEPT SEPARATE) -->
+    <section id="tab-files" class="tab-panel card hidden">
       <div class="section-header">
         <h2>Recordings Library</h2>
         <div id="dir-breadcrumbs" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"></div>
@@ -88,6 +154,7 @@
           <option value="name_asc">Name A-Z</option>
         </select>
         <button id="filter-apply" class="btn primary" type="button">Filter / Refresh</button>
+        <button id="filter-clear" class="btn" type="button">Clear</button>
       </div>
 
       <div class="table-wrap">
@@ -201,7 +268,7 @@
     <!-- TAB: PARAMETERS -->
     <section id="tab-params" class="tab-panel card hidden">
       <div class="section-header">
-        <h2>Station Parameters & Audio Quality ("Beats")</h2>
+        <h2>Station Parameters &amp; Audio Quality (&ldquo;Beats&rdquo;)</h2>
       </div>
       <div id="format-power-note" class="banner ok"></div>
       <form id="params-form">

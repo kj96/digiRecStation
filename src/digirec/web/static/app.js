@@ -1,4 +1,4 @@
-// digiRecStation progressive ES module UI — zero build step, low RAM footprint
+// digiRecStation progressive ES module UI — zero build step, Google-style light theme
 
 const csrfMeta = document.querySelector('meta[name="csrf-token"]');
 let csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
@@ -60,17 +60,17 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-// Theme toggle
+// Theme toggle (white/light primary background by default)
 const themeBtn = document.getElementById("theme-toggle");
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
-  localStorage.setItem("digirec_theme", theme);
-  if (themeBtn) themeBtn.textContent = theme === "light" ? "Dark Mode" : "Light Mode";
+  localStorage.setItem("digirec_theme_v2", theme);
+  if (themeBtn) themeBtn.textContent = theme === "dark" ? "Light Mode" : "Dark Mode";
 }
-applyTheme(localStorage.getItem("digirec_theme") || "dark");
+applyTheme(localStorage.getItem("digirec_theme_v2") || "light");
 themeBtn?.addEventListener("click", () => {
   const cur = document.documentElement.getAttribute("data-theme");
-  applyTheme(cur === "light" ? "dark" : "light");
+  applyTheme(cur === "dark" ? "light" : "dark");
 });
 
 // Tabs
@@ -79,6 +79,7 @@ const tabPanels = document.querySelectorAll(".tab-panel");
 function activateTab(tabName) {
   tabButtons.forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
   tabPanels.forEach((p) => p.classList.toggle("hidden", p.id !== `tab-${tabName}`));
+  if (tabName === "heatmap") refreshHeatmapCurrentView();
   if (tabName === "files") loadFiles();
   if (tabName === "devices") loadDevices();
   if (tabName === "params") loadConfig();
@@ -164,7 +165,6 @@ function renderStatus(data) {
   document.getElementById("stat-host").textContent = `${plat.os_id || "linux"} (${plat.arch || ""})${tempStr}`;
   document.getElementById("stat-hb").textContent = `RAM avail: ${sys.mem_available_mb ?? "--"}/${sys.mem_total_mb ?? "--"} MB • Load: ${sys.load_1m ?? "--"}`;
 
-  // Update VU meter even if live audio preview is muted
   if (typeof rec.rms_norm === "number") {
     updateVuUi(rec.rms_norm, rec.audio_level_db);
   }
@@ -194,6 +194,344 @@ function startStatusStream() {
     };
   }
 }
+
+// =========================================================================
+// GitHub-Style Monthwise & 24-Hour Recording Activity Heatmap
+// =========================================================================
+const hmState = {
+  mode: "year", // "year" | "month"
+  year: new Date().getFullYear(),
+  month: new Date().getMonth() + 1,
+  selectedDate: null,
+  selectedHour: null,
+  dayCache: null,
+};
+
+function playRecordingByRelPath(relPath, filename) {
+  const encoded = encodeURIComponent(relPath).replace(/%2F/g, "/");
+  audioEl.src = `/api/files/stream/${encoded}`;
+  playerTitle.textContent = filename || relPath;
+  playerBar.classList.remove("hidden");
+  audioEl.play().catch(() => {});
+}
+
+function refreshHeatmapCurrentView() {
+  if (hmState.mode === "month") {
+    loadMonthHeatmap(hmState.year, hmState.month, hmState.selectedDate, hmState.selectedHour);
+  } else {
+    loadYearHeatmap(hmState.year);
+  }
+}
+
+async function loadYearHeatmap(year) {
+  hmState.mode = "year";
+  document.getElementById("hm-year-view").classList.remove("hidden");
+  document.getElementById("hm-month-view").classList.add("hidden");
+  document.getElementById("hm-heading").textContent = `Recording Activity (${year})`;
+  document.getElementById("hm-subtitle").textContent =
+    "Click any month to inspect 24-hour recording availability by day and hour.";
+
+  try {
+    const data = await apiFetch(`/api/heatmap/year?year=${encodeURIComponent(year)}`);
+    hmState.year = data.year;
+    renderYearHeatmap(data);
+  } catch (err) {
+    showBanner(`Failed to load activity heatmap: ${err.message}`, "err");
+  }
+}
+
+function renderYearHeatmap(data) {
+  const sel = document.getElementById("hm-year-select");
+  const years = data.available_years && data.available_years.length ? data.available_years : [data.year];
+  sel.innerHTML = years
+    .map((y) => `<option value="${y}" ${y === data.year ? "selected" : ""}>${y}</option>`)
+    .join("");
+
+  document.getElementById("hm-year-summary").innerHTML = `
+    <span class="pill ok">${data.total_hours.toFixed(2)} h recorded</span>
+    <span class="pill">${data.active_days} active day(s)</span>
+    <span class="pill">${data.total_chunks} chunk(s)</span>
+  `;
+
+  const grid = document.getElementById("hm-months-grid");
+  grid.innerHTML = (data.months || [])
+    .map((m) => {
+      const blanks = Array.from({ length: m.first_weekday_sunday0 || 0 })
+        .map(() => `<span class="hm-day-empty" aria-hidden="true"></span>`)
+        .join("");
+      const cells = (m.days || [])
+        .map((d) => {
+          const tip = `${d.date}: ${d.minutes.toFixed(1)} min (${d.chunks} chunk${d.chunks === 1 ? "" : "s"})`;
+          return `<button type="button" class="hm-day-btn hm-lvl-${d.level}" data-month="${m.month}" data-date="${d.date}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}"></button>`;
+        })
+        .join("");
+
+      return `
+        <article class="hm-month-card">
+          <div class="hm-month-head" data-open-month="${m.month}" role="button" tabindex="0" title="Open ${escapeHtml(m.name)} ${data.year} 24-hour view">
+            <div>
+              <div class="hm-month-title">${escapeHtml(m.name)}</div>
+              <div class="hm-month-meta">${m.total_hours.toFixed(2)} h &bull; ${m.active_days} day(s)</div>
+            </div>
+            <span class="pill">${m.total_chunks} files</span>
+          </div>
+          <div class="hm-cal-wrap">
+            <div class="hm-dow-col" aria-hidden="true">
+              <span>S</span><span></span><span>T</span><span></span><span>T</span><span></span><span>S</span>
+            </div>
+            <div class="hm-week-grid">
+              ${blanks}${cells}
+            </div>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+
+  grid.querySelectorAll("[data-open-month]").forEach((el) => {
+    const open = () => loadMonthHeatmap(data.year, Number(el.dataset.openMonth), null, null);
+    el.addEventListener("click", open);
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        open();
+      }
+    });
+  });
+
+  grid.querySelectorAll("button[data-date]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      loadMonthHeatmap(data.year, Number(btn.dataset.month), btn.dataset.date, null);
+    });
+  });
+}
+
+async function loadMonthHeatmap(year, month, focusDate = null, focusHour = null) {
+  hmState.mode = "month";
+  hmState.year = year;
+  hmState.month = month;
+  hmState.selectedDate = focusDate;
+  hmState.selectedHour = focusHour;
+
+  document.getElementById("hm-year-view").classList.add("hidden");
+  document.getElementById("hm-month-view").classList.remove("hidden");
+
+  try {
+    const data = await apiFetch(`/api/heatmap/month?year=${year}&month=${month}`);
+    renderMonthHeatmap(data);
+    // Pick explicit focusDate or first active day in that month (or 1st of month)
+    const active = (data.days || []).find((d) => d.total_seconds > 0);
+    const autoDate = focusDate || (active ? active.date : data.days?.[0]?.date || null);
+    if (autoDate) {
+      await loadDayDetail(autoDate, focusHour);
+    } else {
+      document.getElementById("hm-day-detail").classList.add("hidden");
+    }
+  } catch (err) {
+    showBanner(`Failed to load month heatmap: ${err.message}`, "err");
+  }
+}
+
+function renderMonthHeatmap(data) {
+  document.getElementById("hm-heading").textContent = `${data.month_name} ${data.year} — 24-Hour Availability`;
+  document.getElementById("hm-subtitle").textContent =
+    "Rows show days of the month; columns show hours (00–23). Click any day or hour cell to inspect recordings.";
+  document.getElementById("hm-month-title").textContent = `${data.month_name} ${data.year}`;
+
+  document.getElementById("hm-month-summary").innerHTML = `
+    <span class="pill ok">${data.total_hours.toFixed(2)} h recorded</span>
+    <span class="pill">${data.active_days} / ${data.days_in_month} active days</span>
+    <span class="pill">${data.total_chunks} chunk(s)</span>
+  `;
+
+  const hoursHdr = Array.from({ length: 24 }, (_, h) => `<div>${String(h).padStart(2, "0")}</div>`).join("");
+  const rowsHtml = (data.days || [])
+    .map((dayObj) => {
+      const isSelRow = hmState.selectedDate === dayObj.date ? "selected" : "";
+      const hourCells = (dayObj.hours || [])
+        .map((hr) => {
+          const isSelHr =
+            hmState.selectedDate === dayObj.date && hmState.selectedHour === hr.hour ? "selected-hour" : "";
+          const tip = `${dayObj.date} ${String(hr.hour).padStart(2, "0")}:00–${String((hr.hour + 1) % 24).padStart(2, "0")}:00 • ${hr.minutes.toFixed(1)} min (${hr.chunks} chunk${hr.chunks === 1 ? "" : "s"})`;
+          return `<button type="button" class="hm-hour-cell hm-lvl-${hr.level} ${isSelHr}" data-day="${dayObj.date}" data-hour="${hr.hour}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}"></button>`;
+        })
+        .join("");
+      const dayLabel = `${String(dayObj.day).padStart(2, "0")} ${dayObj.weekday}`;
+      const totStr = dayObj.total_seconds > 0 ? `${(dayObj.total_seconds / 60).toFixed(0)}m` : "--";
+      return `
+        <div class="hm-matrix-row ${isSelRow}" data-matrix-row="${dayObj.date}">
+          <button type="button" class="hm-row-day-btn" data-select-day="${dayObj.date}">${escapeHtml(dayLabel)}</button>
+          ${hourCells}
+          <div class="hm-row-total">${totStr}</div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const matrix = document.getElementById("hm-matrix");
+  matrix.innerHTML = `
+    <div class="hm-matrix-row hm-matrix-head">
+      <div style="text-align:left;padding-left:6px">Day</div>
+      ${hoursHdr}
+      <div style="text-align:right;padding-right:4px">Total</div>
+    </div>
+    ${rowsHtml}
+  `;
+
+  matrix.querySelectorAll("[data-select-day]").forEach((btn) => {
+    btn.addEventListener("click", () => loadDayDetail(btn.dataset.selectDay, null));
+  });
+  matrix.querySelectorAll("button[data-day][data-hour]").forEach((btn) => {
+    btn.addEventListener("click", () => loadDayDetail(btn.dataset.day, Number(btn.dataset.hour)));
+  });
+}
+
+async function loadDayDetail(dateStr, selectedHour = null) {
+  hmState.selectedDate = dateStr;
+  hmState.selectedHour = selectedHour;
+
+  // Highlight selected row & cell in matrix without refetching month
+  document.querySelectorAll("[data-matrix-row]").forEach((row) => {
+    row.classList.toggle("selected", row.dataset.matrixRow === dateStr);
+  });
+  document.querySelectorAll(".hm-hour-cell").forEach((cell) => {
+    cell.classList.toggle(
+      "selected-hour",
+      selectedHour !== null && cell.dataset.day === dateStr && Number(cell.dataset.hour) === selectedHour
+    );
+  });
+
+  try {
+    const data = await apiFetch(`/api/heatmap/day?date=${encodeURIComponent(dateStr)}`);
+    hmState.dayCache = data;
+    renderDayDetail(data, selectedHour);
+  } catch (err) {
+    showBanner(`Failed to load day breakdown: ${err.message}`, "err");
+  }
+}
+
+function renderDayDetail(data, selectedHour = null) {
+  const box = document.getElementById("hm-day-detail");
+  box.classList.remove("hidden");
+
+  document.getElementById("hm-day-title").textContent = `${data.date} (${data.weekday}) — 24-Hour Recording Timeline`;
+  document.getElementById("hm-day-meta").textContent =
+    `${data.total_hours.toFixed(2)} h (${fmtDuration(data.total_seconds)}) across ${data.total_chunks} recording(s)`;
+
+  const barsEl = document.getElementById("hm-day-bars");
+  barsEl.innerHTML = (data.hours || [])
+    .map((h) => {
+      const pct = Math.min(100, Math.round((h.minutes / 60.0) * 100));
+      const activeCls = selectedHour === h.hour ? "active" : "";
+      const tip = `${h.label}: ${h.minutes.toFixed(1)} min (${h.files.length} file${h.files.length === 1 ? "" : "s"})`;
+      return `
+        <div class="hm-bar-col ${activeCls}" data-bar-hour="${h.hour}" role="button" tabindex="0" title="${escapeHtml(tip)}">
+          <div class="hm-bar-track">
+            <div class="hm-bar-fill hm-lvl-${h.level}" style="height:${h.seconds > 0 ? Math.max(8, pct) : 0}%"></div>
+          </div>
+          <span class="hm-bar-lbl">${String(h.hour).padStart(2, "0")}</span>
+        </div>
+      `;
+    })
+    .join("");
+
+  barsEl.querySelectorAll("[data-bar-hour]").forEach((col) => {
+    const pick = () => {
+      const hr = Number(col.dataset.barHour);
+      hmState.selectedHour = hmState.selectedHour === hr ? null : hr;
+      renderDayDetail(data, hmState.selectedHour);
+      document.querySelectorAll(".hm-hour-cell").forEach((cell) => {
+        cell.classList.toggle(
+          "selected-hour",
+          hmState.selectedHour !== null &&
+            cell.dataset.day === data.date &&
+            Number(cell.dataset.hour) === hmState.selectedHour
+        );
+      });
+    };
+    col.addEventListener("click", pick);
+    col.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        pick();
+      }
+    });
+  });
+
+  // Render matching files for selected hour (or all active hours of that day)
+  const filesEl = document.getElementById("hm-day-files");
+  const targetHours =
+    selectedHour !== null
+      ? (data.hours || []).filter((h) => h.hour === selectedHour)
+      : (data.hours || []).filter((h) => h.files && h.files.length > 0);
+
+  if (targetHours.length === 0) {
+    filesEl.innerHTML =
+      selectedHour !== null
+        ? `<p class="muted" style="margin:6px 0 0">No recordings available during ${String(selectedHour).padStart(2, "0")}:00–${String((selectedHour + 1) % 24).padStart(2, "0")}:00.</p>`
+        : `<p class="muted" style="margin:6px 0 0">No recordings available on ${escapeHtml(data.date)}.</p>`;
+    return;
+  }
+
+  const seenRows = targetHours.flatMap((h) =>
+    h.files.map((f) => ({ hourLabel: h.label, ...f }))
+  );
+
+  filesEl.innerHTML = `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Hour Slot</th><th>Recording</th><th>Window</th><th>In Hour</th><th>Actions</th></tr>
+        </thead>
+        <tbody>
+          ${seenRows
+            .map(
+              (r) => `
+            <tr>
+              <td class="mono">${escapeHtml(r.hourLabel)}</td>
+              <td><span class="mono">${escapeHtml(r.filename)}</span> <span class="pill">${escapeHtml(r.format.toUpperCase())}</span></td>
+              <td class="mono">${escapeHtml(r.start_time)} &ndash; ${escapeHtml(r.end_time)}</td>
+              <td>${fmtDuration(r.overlap_secs)}</td>
+              <td>
+                <div style="display:flex;gap:6px">
+                  <button class="btn sm primary" data-hm-play="${escapeHtml(r.rel_path)}" data-hm-name="${escapeHtml(r.filename)}">Play</button>
+                  <a class="btn sm" href="/api/files/download/${encodeURIComponent(r.rel_path).replace(/%2F/g, "/")}">Download</a>
+                </div>
+              </td>
+            </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  filesEl.querySelectorAll("button[data-hm-play]").forEach((b) => {
+    b.addEventListener("click", () => playRecordingByRelPath(b.dataset.hmPlay, b.dataset.hmName));
+  });
+}
+
+document.getElementById("hm-year-prev")?.addEventListener("click", () => loadYearHeatmap(hmState.year - 1));
+document.getElementById("hm-year-next")?.addEventListener("click", () => loadYearHeatmap(hmState.year + 1));
+document.getElementById("hm-year-select")?.addEventListener("change", (e) => loadYearHeatmap(Number(e.target.value)));
+document.getElementById("hm-refresh-btn")?.addEventListener("click", () => refreshHeatmapCurrentView());
+document.getElementById("hm-back-year")?.addEventListener("click", () => loadYearHeatmap(hmState.year));
+document.getElementById("hm-month-prev")?.addEventListener("click", () => {
+  const m = hmState.month === 1 ? 12 : hmState.month - 1;
+  const y = hmState.month === 1 ? hmState.year - 1 : hmState.year;
+  loadMonthHeatmap(y, m, null, null);
+});
+document.getElementById("hm-month-next")?.addEventListener("click", () => {
+  const m = hmState.month === 12 ? 1 : hmState.month + 1;
+  const y = hmState.month === 12 ? hmState.year + 1 : hmState.year;
+  loadMonthHeatmap(y, m, null, null);
+});
+document.getElementById("hm-open-recordings-btn")?.addEventListener("click", () => {
+  if (!hmState.selectedDate) return;
+  document.getElementById("filter-from").value = hmState.selectedDate;
+  document.getElementById("filter-to").value = hmState.selectedDate;
+  activateTab("files");
+});
 
 // =========================================================================
 // Live Audio Stream (WebSocket PCM -> Web Audio API, zero recording impact)
@@ -232,7 +570,6 @@ function schedulePcmBytes(arrayBuf) {
     floatData = new Float32Array(view.length);
     for (let i = 0; i < view.length; i += 1) floatData[i] = view[i] / 2147483648.0;
   } else {
-    // 24-bit packed LE
     const bytes = new Uint8Array(arrayBuf);
     const n = Math.floor(bytes.length / 3);
     floatData = new Float32Array(n);
@@ -439,13 +776,7 @@ function renderFiles(data) {
     .join("");
 
   tbody.querySelectorAll("button[data-play]").forEach((b) =>
-    b.addEventListener("click", () => {
-      const encoded = encodeURIComponent(b.dataset.play).replace(/%2F/g, "/");
-      audioEl.src = `/api/files/stream/${encoded}`;
-      playerTitle.textContent = b.dataset.name;
-      playerBar.classList.remove("hidden");
-      audioEl.play().catch(() => {});
-    })
+    b.addEventListener("click", () => playRecordingByRelPath(b.dataset.play, b.dataset.name))
   );
 
   tbody.querySelectorAll("button[data-repair]").forEach((b) =>
@@ -491,6 +822,14 @@ function renderFiles(data) {
 }
 
 document.getElementById("filter-apply")?.addEventListener("click", () => loadFiles(1));
+document.getElementById("filter-clear")?.addEventListener("click", () => {
+  document.getElementById("filter-q").value = "";
+  document.getElementById("filter-fmt").value = "";
+  document.getElementById("filter-integrity").value = "";
+  document.getElementById("filter-from").value = "";
+  document.getElementById("filter-to").value = "";
+  loadFiles(1);
+});
 document.getElementById("player-back-10")?.addEventListener("click", () => {
   audioEl.currentTime = Math.max(0, (audioEl.currentTime || 0) - 10);
 });
@@ -813,4 +1152,4 @@ document.getElementById("btn-logout")?.addEventListener("click", async () => {
 
 // Boot
 startStatusStream();
-loadFiles(1);
+loadYearHeatmap(hmState.year);
