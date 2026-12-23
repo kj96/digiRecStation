@@ -126,12 +126,10 @@ else
     log_info "[DRY-RUN] Write initial config $CFG_FILE with storage_dir=$STORAGE_DIR"
   else
     "$INSTALL_DIR/.venv/bin/digirec-ctl" migrate-config --output "$CFG_FILE" --storage-dir "$STORAGE_DIR"
-    chmod 0640 "$CFG_FILE"
-    chown root:"$SERVICE_USER" "$CFG_FILE" || chown "$SERVICE_USER":"$SERVICE_USER" "$CFG_FILE"
   fi
 fi
 
-run_cmd chown -R "$SERVICE_USER":audio "$STORAGE_DIR" /var/log/digirecstation || true
+ensure_runtime_permissions "$SERVICE_USER" "$INSTALL_DIR" "$CONFIG_DIR" "$CFG_FILE" "$STORAGE_DIR"
 
 # 5. Install narrow root udev helper + sudoers rule
 run_cmd install -m 0755 -o root -g root "$REPO_ROOT/scripts/digirec-udev-helper" /usr/local/sbin/digirec-udev-helper
@@ -154,15 +152,11 @@ run_cmd install -m 0644 -o root -g root "$REPO_ROOT/udev-rules/99-usb-mic.rules"
 
 run_cmd systemctl daemon-reload
 run_cmd udevadm control --reload-rules
-run_cmd systemctl enable --now digirec-recorder.service digirec-dashboard.service
+run_cmd systemctl enable digirec-recorder.service digirec-dashboard.service
+run_cmd systemctl restart digirec-recorder.service digirec-dashboard.service
 
 if [[ "$DRY_RUN" == "0" ]]; then
-  sleep 2
-  systemctl is-active --quiet digirec-recorder.service && log_ok "digirec-recorder.service is active"
-  systemctl is-active --quiet digirec-dashboard.service && log_ok "digirec-dashboard.service is active"
-  if command -v curl >/dev/null 2>&1; then
-    curl -fsS "http://127.0.0.1:8080/api/health" >/dev/null && log_ok "Dashboard /api/health responded OK"
-  fi
+  wait_for_service_health "$CFG_FILE" 15
 fi
 
 log_ok "digiRecStation installation complete."

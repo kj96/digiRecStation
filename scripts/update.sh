@@ -166,9 +166,9 @@ else
     export MAX_DURATION_MINS="$LEGACY_MAX_MINS"
   fi
   "$INSTALL_DIR/.venv/bin/digirec-ctl" migrate-config --output "$CFG_FILE" --storage-dir "$STORAGE_DIR"
-  chmod 0640 "$CFG_FILE"
-  chown root:"$SERVICE_USER" "$CFG_FILE" || chown "$SERVICE_USER":"$SERVICE_USER" "$CFG_FILE"
 fi
+
+ensure_runtime_permissions "$SERVICE_USER" "$INSTALL_DIR" "$CONFIG_DIR" "$CFG_FILE" "$STORAGE_DIR"
 
 # 5. Update udev helper, sudoers, systemd units, and disable legacy usb-mic-record
 run_cmd install -m 0755 -o root -g root "$REPO_ROOT/scripts/digirec-udev-helper" /usr/local/sbin/digirec-udev-helper
@@ -192,7 +192,8 @@ fi
 
 run_cmd systemctl daemon-reload
 run_cmd udevadm control --reload-rules
-run_cmd systemctl enable --now digirec-recorder.service digirec-dashboard.service
+run_cmd systemctl enable digirec-recorder.service digirec-dashboard.service
+run_cmd systemctl restart digirec-recorder.service digirec-dashboard.service
 
 # 6. Post-update smoke checks with automatic rollback on failure
 if [[ "$DRY_RUN" == "1" ]]; then
@@ -200,15 +201,12 @@ if [[ "$DRY_RUN" == "1" ]]; then
   exit 0
 fi
 
-sleep 2
 SMOKE_OK=1
 if [[ "$SIMULATE_FAIL" == "1" ]]; then
   SMOKE_OK=0
 fi
-systemctl is-active --quiet digirec-recorder.service || SMOKE_OK=0
-systemctl is-active --quiet digirec-dashboard.service || SMOKE_OK=0
-if command -v curl >/dev/null 2>&1; then
-  curl -fsS "http://127.0.0.1:8080/api/health" >/dev/null || SMOKE_OK=0
+if [[ "$SMOKE_OK" == "1" ]]; then
+  wait_for_service_health "$CFG_FILE" 15 || SMOKE_OK=0
 fi
 
 if [[ "$SMOKE_OK" != "1" ]]; then

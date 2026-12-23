@@ -98,3 +98,68 @@ text = (
 pathlib.Path(dst).write_text(text, encoding="utf-8")
 PY
 }
+
+ensure_runtime_permissions() {
+  local service_user="$1"
+  local install_dir="$2"
+  local config_dir="$3"
+  local cfg_file="$4"
+  local storage_dir="$5"
+  local log_dir="${6:-/var/log/digirecstation}"
+
+  if [[ "${DRY_RUN:-0}" == "1" ]]; then
+    log_info "[DRY-RUN] Set ownership ${service_user}:audio on $config_dir (0750), $cfg_file (0640), $storage_dir, $log_dir"
+    return 0
+  fi
+
+  chmod -R a+rX "$install_dir" || true
+  chown "$service_user":audio "$config_dir" 2>/dev/null || chown "$service_user":"$service_user" "$config_dir"
+  chmod 0750 "$config_dir"
+  if [[ -f "$cfg_file" ]]; then
+    chown "$service_user":audio "$cfg_file" 2>/dev/null || chown "$service_user":"$service_user" "$cfg_file"
+    chmod 0640 "$cfg_file"
+  fi
+  chown -R "$service_user":audio "$storage_dir" "$log_dir" 2>/dev/null || \
+    chown -R "$service_user":"$service_user" "$storage_dir" "$log_dir" || true
+}
+
+read_dashboard_port() {
+  local cfg_file="$1"
+  if [[ -f "$cfg_file" ]]; then
+    python3 - "$cfg_file" <<'PY' 2>/dev/null || echo "8080"
+import sys, yaml
+data = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
+print(int((data.get("dashboard") or {}).get("port", 8080)))
+PY
+  else
+    echo "8080"
+  fi
+}
+
+wait_for_service_health() {
+  local cfg_file="$1"
+  local max_wait="${2:-15}"
+  local port
+  port="$(read_dashboard_port "$cfg_file")"
+
+  local i=0
+  while (( i < max_wait )); do
+    if systemctl is-active --quiet digirec-recorder.service && \
+       systemctl is-active --quiet digirec-dashboard.service; then
+      if ! command -v curl >/dev/null 2>&1 || curl -fsS "http://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
+        log_ok "digirec-recorder.service is active"
+        log_ok "digirec-dashboard.service is active"
+        if command -v curl >/dev/null 2>&1; then
+          log_ok "Dashboard http://127.0.0.1:${port}/api/health responded OK"
+        fi
+        return 0
+      fi
+    fi
+    sleep 1
+    ((i += 1))
+  done
+
+  log_error "Services failed health check within ${max_wait}s. Recent logs:"
+  journalctl -u digirec-recorder -u digirec-dashboard -n 25 --no-pager >&2 || true
+  return 1
+}

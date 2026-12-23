@@ -129,3 +129,33 @@ def test_systemd_analyze_verify_units() -> None:
         # Note: templated __INSTALL_DIR__ paths trigger path warnings on hosts where /opt/digiRecStation
         # doesn't exist yet, so check specifically that there are no unit syntax parse errors.
         assert "Failed to parse" not in res.stderr
+
+
+def test_common_ensure_runtime_permissions_and_port_reader(tmp_path: Path) -> None:
+    import getpass
+    import stat
+
+    user = getpass.getuser()
+    inst = tmp_path / "opt"
+    cfg_dir = tmp_path / "etc"
+    stor = tmp_path / "rec"
+    logs = tmp_path / "logs"
+    inst.mkdir()
+    cfg_dir.mkdir()
+    stor.mkdir()
+    logs.mkdir()
+    cfg_file = cfg_dir / "config.yaml"
+    cfg_file.write_text("dashboard:\n  port: 9091\n", encoding="utf-8")
+
+    # Test permission enforcement on config dir (0750) and config file (0640)
+    cmd = (
+        f'source "{REPO_ROOT / "scripts" / "_common.sh"}" && '
+        f'DRY_RUN=0 && '
+        f'ensure_runtime_permissions "{user}" "{inst}" "{cfg_dir}" "{cfg_file}" "{stor}" "{logs}" && '
+        f'read_dashboard_port "{cfg_file}"'
+    )
+    res = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "9091"
+    assert stat.S_IMODE(cfg_dir.stat().st_mode) == 0o750
+    assert stat.S_IMODE(cfg_file.stat().st_mode) == 0o640
