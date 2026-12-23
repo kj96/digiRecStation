@@ -1,0 +1,24 @@
+[Unit]
+Description=digiRecStation LAN Web Dashboard
+After=network-online.target digirec-recorder.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__SERVICE_USER__
+Group=audio
+Environment="DIGIREC_CONFIG=__CONFIG_DIR__/config.yaml"
+LogsDirectory=digirecstation
+LogsDirectoryMode=0755
+ExecStart=__INSTALL_DIR__/.venv/bin/digirec-web --config __CONFIG_DIR__/config.yaml
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

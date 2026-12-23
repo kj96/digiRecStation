@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Root-owned helper to safely regenerate /etc/udev/rules.d/99-usb-mic.rules.
+
+Invoked via sudoers with `--stdin` from the unprivileged dashboard user.
+Rejects invalid VID:PID or service names without shell interpolation.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+VID_PID_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
+SERVICE_RE = re.compile(r"^[A-Za-z0-9_.@-]+\.service$")
+RULES_PATH = Path("/etc/udev/rules.d/99-usb-mic.rules")
+
+
+def main() -> int:
+    if len(sys.argv) != 2 or sys.argv[1] != "--stdin":
+        print("Usage: digirec-udev-helper --stdin", file=sys.stderr)
+        return 2
+
+    try:
+        payload = json.loads(sys.stdin.read())
+    except json.JSONDecodeError as exc:
+        print(f"Invalid JSON payload: {exc}", file=sys.stderr)
+        return 2
+
+    service_name = str(payload.get("service_name", "digirec-recorder.service"))
+    if not SERVICE_RE.match(service_name):
+        print("Invalid service_name", file=sys.stderr)
+        return 2
+
+    devices = payload.get("devices")
+    if not isinstance(devices, list):
+        print("devices must be a list", file=sys.stderr)
+        return 2
+
+    lines = [
+        "# Managed by digiRecStation (digirec-udev-helper)",
+    ]
+    for item in devices:
+        if not isinstance(item, dict) or not item.get("enabled", True):
+            continue
+        vid_pid = str(item.get("vid_pid", "")).strip().lower()
+        if not VID_PID_RE.match(vid_pid):
+            print(f"Invalid vid_pid: {vid_pid}", file=sys.stderr)
+            return 2
+        label = re.sub(r"[^A-Za-z0-9 _.\-]", "", str(item.get("label", "USB Mic"))).strip() or "USB Mic"
+        vid, pid = vid_pid.split(":", 1)
+        lines.append(f"# Device: {label} ({vid_pid})")
+        lines.append(
+            f'ACTION=="add", SUBSYSTEM=="usb", ENV{{DEVTYPE}}=="usb_device", '
+            f'ATTRS{{idVendor}}=="{vid}", ATTRS{{idProduct}}=="{pid}", '
+            f'RUN+="/bin/systemctl start --no-block {service_name}", '
+            f'RUN+="/bin/systemctl kill --signal=SIGUSR1 {service_name}"'
+        )
+        lines.append(
+            f'ACTION=="remove", SUBSYSTEM=="usb", ENV{{DEVTYPE}}=="usb_device", '
+            f'ATTRS{{idVendor}}=="{vid}", ATTRS{{idProduct}}=="{pid}", '
+            f'RUN+="/bin/systemctl kill --signal=SIGUSR1 {service_name}"'
+        )
+
+    content = "\n".join(lines) + "\n"
+    tmp_path = RULES_PATH.with_name(f".99-usb-mic.rules.tmp.{os.getpid()}")
+    tmp_path.write_text(content, encoding="utf-8")
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, RULES_PATH)
+
+    if shutil.which("udevadm"):
+        subprocess.run(["udevadm", "control", "--reload-rules"], check=False, timeout=5)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
