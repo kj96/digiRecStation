@@ -536,7 +536,9 @@ class RecorderDaemon:
         self._active_capture_proc = cap_proc
         assert cap_proc.stdout is not None
         fd = cap_proc.stdout.fileno()
+        byte_rate = max(1, quality.sample_rate * quality.channels * (quality.bit_depth // 8))
         block_size = max(1024, (quality.sample_rate // 10) * quality.channels * (quality.bit_depth // 8))
+        pcm_bytes_seen = 0
         unexpected_disconnect = False
         err_msg: str | None = None
 
@@ -567,7 +569,9 @@ class RecorderDaemon:
                         if "Device or resource busy" in err_msg:
                             err_msg += " — PipeWire/PulseAudio may hold the device; use backend_preference='auto' or stop conflicting audio clients."
                     break
-                self._write_pcm_block(chunk, wav_handle, enc_proc, activity, elapsed)
+                pcm_bytes_seen += len(chunk)
+                audio_elapsed = pcm_bytes_seen / float(byte_rate)
+                self._write_pcm_block(chunk, wav_handle, enc_proc, activity, audio_elapsed)
             else:
                 activity.check_stall(elapsed)
                 self.status.audio_input_state = activity.audio_input_state
