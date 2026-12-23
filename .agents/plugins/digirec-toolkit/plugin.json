@@ -1,0 +1,12 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "digirec-toolkit",
+  "displayName": "digiRecStation Toolkit",
+  "version": "0.1.0",
+  "description": "Workspace toolkit for digiRecStation: lightweight post-edit syntax/lint validation hooks for shell, Python, and JSON files.",
+  "suggestedPrompts": [
+    "Audit audio disconnect recovery and WAV header repair integrity",
+    "Run full hardware-free tests and shell syntax validation",
+    "Add a new dashboard endpoint with path traversal and Range tests"
+  ]
+}

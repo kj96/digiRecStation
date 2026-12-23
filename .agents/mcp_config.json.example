@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "context7": {
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"],
+      "disabled": true,
+      "notes": "Optional documentation lookup for FastAPI, Uvicorn, and systemd. Enable via Antigravity Plugins/MCP manager only after verifying package trust."
+    },
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      },
+      "disabled": true,
+      "notes": "Optional GitHub repository & PR management. Export GITHUB_PERSONAL_ACCESS_TOKEN in your shell before enabling; never hardcode secrets."
+    }
+  }
+}
