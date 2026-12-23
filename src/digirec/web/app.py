@@ -18,6 +18,7 @@ from digirec.web.routes import (
     config_routes,
     devices_routes,
     files_routes,
+    heatmap_routes,
     live_routes,
     status as status_routes,
 )
@@ -143,6 +144,7 @@ def create_app(
     app.include_router(config_routes.router)
     app.include_router(devices_routes.router)
     app.include_router(files_routes.router)
+    app.include_router(heatmap_routes.router)
     app.include_router(live_routes.router)
 
     return app
