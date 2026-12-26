@@ -121,21 +121,28 @@ class RecorderDaemon:
         *,
         mock_mode: bool = False,
         oneshot_on_disconnect: bool = False,
-        startup_delay_secs: float = 0.0,
+        startup_delay_secs: float | None = 0.0,
         fast_mock: bool = False,
     ) -> None:
         self.config_path = resolve_config_path(config_path)
         self.mock_mode = mock_mode
         self.oneshot_on_disconnect = oneshot_on_disconnect
-        self.startup_delay_secs = startup_delay_secs
         self.fast_mock = fast_mock
 
         self.config: AppConfig = load_config(self.config_path)
+        self.startup_delay_secs = (
+            self.config.recorder.startup_delay_secs
+            if startup_delay_secs is None
+            else max(0.0, float(startup_delay_secs))
+        )
         self._config_mtime: float = self._read_config_mtime()
         self.runtime_dir = Path(self.config.runtime_dir)
         self.status_path = self.runtime_dir / "status.json"
         self.command_path = self.runtime_dir / "command.json"
-        self.live_server = LiveStreamServer(self.runtime_dir / "live.sock")
+        self.live_server = LiveStreamServer(
+            self.runtime_dir / "live.sock",
+            max_client_frames=self.config.recorder.live_max_client_frames,
+        )
 
         self.status = RecorderStatus(
             pid=os.getpid(),
@@ -251,6 +258,7 @@ class RecorderDaemon:
                 new_cfg = load_config(self.config_path)
                 self.config = new_cfg
                 self.status.chunk_max_secs = new_cfg.recorder.chunk_duration_secs
+                self.live_server.max_client_frames = new_cfg.recorder.live_max_client_frames
                 if new_cfg.recorder.apply_mode == "immediate":
                     self._rollover_event.set()
                 logger.info("Reloaded config from %s", self.config_path)
@@ -274,6 +282,10 @@ class RecorderDaemon:
         except OSError as exc:
             return False, f"Unable to check disk free space: {exc}"
 
+        max_age_days = self.config.recorder.retention_max_age_days
+        if max_age_days is not None and max_age_days > 0:
+            self._prune_expired_recordings(storage, max_age_days)
+
         min_free = self.config.recorder.retention_min_free_mb
         if free_mb < min_free and self.config.recorder.auto_prune_oldest:
             self._prune_oldest_recordings(storage, min_free)
@@ -284,19 +296,59 @@ class RecorderDaemon:
 
         return True, None
 
+    def _list_prunable_recordings(self, storage: Path) -> list[tuple[float, Path]]:
+        entries: list[tuple[float, Path]] = []
+        root_real = Path(os.path.realpath(storage))
+        for dirpath, dirnames, filenames in os.walk(root_real, followlinks=False):
+            dirnames[:] = [d for d in sorted(dirnames) if not d.startswith(".")]
+            cur_dir = Path(dirpath)
+            for fname in filenames:
+                if fname.startswith("."):
+                    continue
+                item = cur_dir / fname
+                if item.suffix.lower() not in (".wav", ".flac", ".mp3", ".opus"):
+                    continue
+                try:
+                    if item.is_file():
+                        entries.append((item.stat().st_mtime, item))
+                except OSError:
+                    continue
+        entries.sort(key=lambda pair: pair[0])
+        return entries
+
+    def _delete_recording_with_sidecar(self, storage: Path, item: Path) -> None:
+        item.unlink(missing_ok=True)
+        meta = item.with_name(f".{item.name}.meta.json")
+        meta.unlink(missing_ok=True)
+        parent = item.parent
+        root_real = Path(os.path.realpath(storage))
+        if parent != root_real:
+            try:
+                if not any(parent.iterdir()):
+                    parent.rmdir()
+            except OSError:
+                pass
+
+    def _prune_expired_recordings(self, storage: Path, max_age_days: int) -> None:
+        cutoff_epoch = time.time() - (max_age_days * 86400.0)
+        for mtime, item in self._list_prunable_recordings(storage):
+            if mtime >= cutoff_epoch:
+                break
+            try:
+                logger.warning(
+                    "Auto-pruning expired recording %s (> %s days old)", item.name, max_age_days
+                )
+                self._delete_recording_with_sidecar(storage, item)
+            except OSError:
+                break
+
     def _prune_oldest_recordings(self, storage: Path, target_free_mb: int) -> None:
-        candidates = sorted(
-            (p for p in storage.iterdir() if p.is_file() and p.suffix.lower() in (".wav", ".flac", ".mp3", ".opus")),
-            key=lambda p: p.stat().st_mtime,
-        )
-        for item in candidates:
+        for _mtime, item in self._list_prunable_recordings(storage):
             if shutil.disk_usage(storage).free / (1024 * 1024) >= target_free_mb:
                 break
             try:
                 logger.warning("Auto-pruning oldest recording %s to free disk space", item.name)
-                item.unlink(missing_ok=True)
-                meta = item.with_name(f".{item.name}.meta.json")
-                meta.unlink(missing_ok=True)
+                self._delete_recording_with_sidecar(storage, item)
             except OSError:
                 break
 
@@ -342,13 +394,21 @@ class RecorderDaemon:
         """Record a single time-bounded chunk. Returns (device_still_healthy, error_msg)."""
         quality = self.config.recorder.quality
         storage = Path(self.config.recorder.storage_dir)
+        now_local = datetime.now()
+        target_dir = (
+            storage / now_local.strftime("%Y-%m-%d")
+            if self.config.recorder.organize_by_date_dir
+            else storage
+        )
+        target_dir.mkdir(parents=True, exist_ok=True)
+        prefix = self.config.recorder.filename_prefix or "recording"
         ext = quality.audio_format
-        ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = storage / f"recording_{ts_str}.{ext}"
+        ts_str = now_local.strftime("%Y%m%d_%H%M%S")
+        output_path = target_dir / f"{prefix}_{ts_str}.{ext}"
         # Avoid filename collision if chunks roll over within the same second
         counter = 1
         while output_path.exists():
-            output_path = storage / f"recording_{ts_str}_{counter}.{ext}"
+            output_path = target_dir / f"{prefix}_{ts_str}_{counter}.{ext}"
             counter += 1
 
         max_secs = self.config.recorder.chunk_duration_secs
@@ -383,6 +443,8 @@ class RecorderDaemon:
             silence_threshold_db=act_cfg.silence_threshold_db,
             no_audio_timeout_secs=act_cfg.no_audio_timeout_secs,
             dead_signal_threshold_db=act_cfg.dead_signal_threshold_db,
+            dead_peak_lsb_threshold=act_cfg.dead_peak_lsb_threshold,
+            break_grace_secs=act_cfg.break_grace_secs,
         )
         self.status.audio_input_state = "active"
         self.status.audio_input_reason = None
@@ -523,6 +585,18 @@ class RecorderDaemon:
                 time.sleep(block_secs)
         return None, False
 
+    def _should_use_plughw(self, device: CaptureDevice) -> bool:
+        """Determine whether ALSA capture should wrap hw: with plughw: based on config."""
+        if device.backend != "alsa":
+            return False
+        mode = self.config.recorder.alsa_use_plughw
+        if mode == "always":
+            return True
+        if mode == "never":
+            return False
+        quality = self.config.recorder.quality
+        return quality.sample_rate != 48000 or quality.channels != 1 or quality.bit_depth != 16
+
     def _pump_subprocess_pcm(
         self,
         device: CaptureDevice,
@@ -533,10 +607,7 @@ class RecorderDaemon:
         activity: AudioActivityTracker,
     ) -> tuple[str | None, bool, subprocess.Popen[bytes] | None]:
         quality = self.config.recorder.quality
-        use_plughw = (
-            device.backend == "alsa"
-            and (quality.sample_rate != 48000 or quality.channels != 1 or quality.bit_depth != 16)
-        )
+        use_plughw = self._should_use_plughw(device)
         cmd_spec = build_capture_command(device, quality, use_plughw=use_plughw)
         try:
             cap_proc = subprocess.Popen(
@@ -735,7 +806,7 @@ class RecorderDaemon:
                     return 0
 
             chunks_done = 0
-            retry_backoff = 1.0
+            retry_backoff = float(self.config.recorder.retry_backoff_initial_secs)
 
             while not self._stop_event.is_set():
                 if max_chunks is not None and chunks_done >= max_chunks:
@@ -744,11 +815,13 @@ class RecorderDaemon:
                 self._poll_control_and_config()
                 self._reprobe_event.clear()
 
+                poll_secs = float(self.config.recorder.device_poll_secs)
+
                 if not self.config.recorder.auto_record_on_plugin and not self.mock_mode:
                     self.status.state = "paused"
                     self.status.last_error = None
                     self._write_heartbeat(force=True)
-                    self._stop_event.wait(1.0)
+                    self._stop_event.wait(max(1.0, poll_secs))
                     continue
 
                 ok_disk, disk_err = self._ensure_storage_ready()
@@ -757,7 +830,7 @@ class RecorderDaemon:
                     self.status.last_error = disk_err
                     logger.error("%s", disk_err)
                     self._write_heartbeat(force=True)
-                    self._stop_event.wait(3.0)
+                    self._stop_event.wait(max(1.0, poll_secs))
                     continue
 
                 device = self._resolve_device()
@@ -772,7 +845,7 @@ class RecorderDaemon:
                     if self.oneshot_on_disconnect:
                         logger.info("Device absent in oneshot mode; exiting cleanly.")
                         break
-                    self._stop_event.wait(2.0)
+                    self._stop_event.wait(poll_secs)
                     continue
 
                 healthy, chunk_err = self._record_one_chunk(device)
@@ -789,8 +862,8 @@ class RecorderDaemon:
                         self._write_heartbeat(force=True)
                         if self.oneshot_on_disconnect:
                             break
-                        self._stop_event.wait(2.0)
-                        retry_backoff = 1.0
+                        self._stop_event.wait(poll_secs)
+                        retry_backoff = float(self.config.recorder.retry_backoff_initial_secs)
                     else:
                         self.status.state = "retrying"
                         logger.warning(
@@ -798,9 +871,12 @@ class RecorderDaemon:
                         )
                         self._write_heartbeat(force=True)
                         self._stop_event.wait(retry_backoff)
-                        retry_backoff = min(retry_backoff * 2.0, 10.0)
+                        retry_backoff = min(
+                            retry_backoff * 2.0,
+                            float(self.config.recorder.retry_backoff_max_secs),
+                        )
                 else:
-                    retry_backoff = 1.0
+                    retry_backoff = float(self.config.recorder.retry_backoff_initial_secs)
 
             return 0
         finally:

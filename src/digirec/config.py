@@ -17,6 +17,7 @@ SUPPORTED_SAMPLE_RATES: tuple[int, ...] = (8000, 16000, 22050, 32000, 44100, 480
 SUPPORTED_BIT_DEPTHS: tuple[int, ...] = (16, 24, 32)
 VID_PID_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+FILENAME_PREFIX_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 FORMAT_POWER_LOSS_INFO: dict[str, dict[str, str]] = {
     "wav": {
@@ -99,6 +100,7 @@ class AudioQualityConfig(BaseModel):
     bitrate_kbps: int = Field(default=128, ge=32, le=512)
     channels: int = Field(default=1, ge=1, le=2)
     audio_format: Literal["wav", "flac", "mp3", "opus"] = "wav"
+    flac_compression_level: int = Field(default=4, ge=0, le=8)
     live_stream_bitrate_kbps: int = Field(default=96, ge=24, le=320)
 
     @field_validator("sample_rate")
@@ -117,7 +119,7 @@ class AudioQualityConfig(BaseModel):
 
 
 class DashboardConfig(BaseModel):
-    """Web dashboard HTTP & optional LAN authentication settings."""
+    """Web dashboard HTTP, streaming, UI defaults, and optional LAN auth settings."""
 
     host: str = "0.0.0.0"
     port: int = Field(default=8080, ge=1024, le=65535)
@@ -127,7 +129,12 @@ class DashboardConfig(BaseModel):
     auth_password_hash: str = ""
     api_token: str = Field(default_factory=lambda: secrets.token_urlsafe(24))
     session_secret: str = Field(default_factory=lambda: secrets.token_hex(32))
+    session_ttl_hours: int = Field(default=168, ge=1, le=8760)
     allow_delete: bool = True
+    default_page_size: int = Field(default=30, ge=10, le=200)
+    sse_interval_secs: float = Field(default=1.0, ge=0.25, le=10.0)
+    platform_cache_ttl_secs: float = Field(default=30.0, ge=5.0, le=300.0)
+    bluetooth_scan_secs: int = Field(default=5, ge=2, le=20)
 
 
 class AudioActivityConfig(BaseModel):
@@ -137,6 +144,32 @@ class AudioActivityConfig(BaseModel):
     silence_threshold_db: float = Field(default=-48.0, ge=-85.0, le=-10.0)
     no_audio_timeout_secs: int = Field(default=15, ge=3, le=300)
     dead_signal_threshold_db: float = Field(default=-78.0, ge=-96.0, le=-55.0)
+    dead_peak_lsb_threshold: int = Field(default=4, ge=0, le=200)
+    break_grace_secs: float = Field(default=0.6, ge=0.0, le=10.0)
+
+
+class HeatmapConfig(BaseModel):
+    """Configurable heatmap intensity thresholds and auto-analysis behavior."""
+
+    auto_analyze_on_day_click: bool = True
+    day_level_thresholds_mins: list[int] = Field(default_factory=lambda: [60, 240, 600])
+    hour_level_thresholds_mins: list[int] = Field(default_factory=lambda: [15, 30, 45])
+
+    @field_validator("day_level_thresholds_mins", "hour_level_thresholds_mins")
+    @classmethod
+    def _validate_thresholds(cls, value: list[int]) -> list[int]:
+        if len(value) != 3 or any(v <= 0 for v in value) or not (value[0] < value[1] < value[2]):
+            raise ValueError("Thresholds must be 3 strictly increasing positive integers")
+        return value
+
+
+class LoggingConfig(BaseModel):
+    """Structured logging & SD-friendly log rotation settings."""
+
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    max_bytes: int = Field(default=2 * 1024 * 1024, ge=65536, le=52428800)
+    backup_count: int = Field(default=3, ge=1, le=20)
+    json_logs: bool = False
 
 
 class RecorderConfig(BaseModel):
@@ -146,15 +179,32 @@ class RecorderConfig(BaseModel):
     max_duration_secs_override: int | None = Field(default=None, ge=2, le=86400)
     heartbeat_secs: int = Field(default=5, ge=1, le=300)
     storage_dir: str = DEFAULT_RECORDINGS_DIR
+    filename_prefix: str = Field(default="recording", min_length=1, max_length=32)
+    organize_by_date_dir: bool = False
     auto_record_on_plugin: bool = True
     retention_min_free_mb: int = Field(default=500, ge=50, le=100000)
+    retention_max_age_days: int | None = Field(default=None, ge=1, le=3650)
     auto_prune_oldest: bool = False
     preferred_device: str = "usb:4c4a:4155"
     fallback_device: str | None = None
     backend_preference: Literal["auto", "alsa", "pipewire", "pulseaudio", "mock"] = "auto"
+    alsa_use_plughw: Literal["auto", "always", "never"] = "auto"
     apply_mode: Literal["next_chunk", "immediate"] = "next_chunk"
+    startup_delay_secs: float = Field(default=2.0, ge=0.0, le=30.0)
+    device_poll_secs: float = Field(default=2.0, ge=0.5, le=30.0)
+    retry_backoff_initial_secs: float = Field(default=1.0, ge=0.2, le=30.0)
+    retry_backoff_max_secs: float = Field(default=10.0, ge=1.0, le=120.0)
+    live_max_client_frames: int = Field(default=24, ge=4, le=200)
     quality: AudioQualityConfig = Field(default_factory=AudioQualityConfig)
     activity: AudioActivityConfig = Field(default_factory=AudioActivityConfig)
+
+    @field_validator("filename_prefix")
+    @classmethod
+    def _validate_filename_prefix(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not FILENAME_PREFIX_RE.match(cleaned):
+            raise ValueError("filename_prefix must match ^[A-Za-z0-9_-]{1,32}$")
+        return cleaned
 
     @property
     def chunk_duration_secs(self) -> int:
@@ -169,6 +219,8 @@ class AppConfig(BaseModel):
     schema_version: int = 2
     recorder: RecorderConfig = Field(default_factory=RecorderConfig)
     dashboard: DashboardConfig = Field(default_factory=DashboardConfig)
+    heatmap: HeatmapConfig = Field(default_factory=HeatmapConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
     registered_devices: list[RegisteredUsbDevice] = Field(
         default_factory=lambda: [
             RegisteredUsbDevice(

@@ -109,7 +109,7 @@ class BluetoothManager:
         if not avail:
             return BluetoothResult(ok=False, message=msg, devices=[], available=False)
 
-        bounded = max(2, min(int(duration_secs), 15))
+        bounded = max(2, min(int(duration_secs), 20))
         rc, out, err = self._runner(["bluetoothctl", "--timeout", str(bounded), "scan", "on"], float(bounded + 3))
         if rc not in (0, 124) and "Failed to start discovery" in f"{out}\n{err}":
             return BluetoothResult(

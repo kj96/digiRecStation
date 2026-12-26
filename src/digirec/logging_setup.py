@@ -50,6 +50,8 @@ def configure_logging(
     log_dir: Path | str | None = None,
     level: str | None = None,
     json_logs: bool = False,
+    max_bytes: int = 2 * 1024 * 1024,
+    backup_count: int = 3,
 ) -> logging.Logger:
     """Configure console + optional rotating file logging for a component."""
     resolved_level = (level or os.environ.get("DIGIREC_LOG_LEVEL", "INFO")).upper()
@@ -78,8 +80,8 @@ def configure_logging(
             target_dir.mkdir(parents=True, exist_ok=True)
             file_handler = RotatingFileHandler(
                 target_dir / f"{component}.log",
-                maxBytes=2 * 1024 * 1024,
-                backupCount=3,
+                maxBytes=max_bytes,
+                backupCount=backup_count,
                 encoding="utf-8",
             )
             file_handler.setFormatter(formatter)

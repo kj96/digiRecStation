@@ -127,7 +127,7 @@ def build_encoder_command(
     ]
     fmt = quality.audio_format
     if fmt == "flac":
-        cmd.extend(["-c:a", "flac", "-compression_level", "4", str(output_path)])
+        cmd.extend(["-c:a", "flac", "-compression_level", str(quality.flac_compression_level), str(output_path)])
     elif fmt == "mp3":
         cmd.extend(["-c:a", "libmp3lame", "-b:a", f"{quality.bitrate_kbps}k", str(output_path)])
     elif fmt == "opus":

@@ -54,6 +54,7 @@ def analyze_pcm_frame(
     bit_depth: int = 16,
     *,
     dead_signal_threshold_db: float = -78.0,
+    dead_peak_lsb_threshold: int = 4,
 ) -> PcmFrameMetrics:
     """Analyze PCM frame after removing DC offset to measure true signal energy & flatline."""
     if not pcm_bytes:
@@ -121,7 +122,7 @@ def analyze_pcm_frame(
     rms_norm = min(1.0, math.sqrt(sum_sq / float(n)) / max_val)
     peak_norm = min(1.0, ac_peak / max_val)
     ac_rms_db = round(20.0 * math.log10(max(rms_norm, 1e-5)), 1)
-    is_flatline = (peak_to_peak_lsb <= 4) or (ac_rms_db <= dead_signal_threshold_db)
+    is_flatline = (peak_to_peak_lsb <= dead_peak_lsb_threshold) or (ac_rms_db <= dead_signal_threshold_db)
 
     return PcmFrameMetrics(
         rms_norm=round(rms_norm, 4),
@@ -143,12 +144,14 @@ class AudioActivityTracker:
         silence_threshold_db: float = -48.0,
         no_audio_timeout_secs: float = 15.0,
         dead_signal_threshold_db: float = -78.0,
+        dead_peak_lsb_threshold: int = 4,
         break_grace_secs: float = 0.6,
     ) -> None:
         self.silence_min_duration_secs = float(silence_min_duration_secs)
         self.silence_threshold_db = float(silence_threshold_db)
         self.no_audio_timeout_secs = float(no_audio_timeout_secs)
         self.dead_signal_threshold_db = float(dead_signal_threshold_db)
+        self.dead_peak_lsb_threshold = int(dead_peak_lsb_threshold)
         self.break_grace_secs = float(break_grace_secs)
 
         self.audio_input_state: str = "active"  # "active", "silent", "unavailable"
@@ -178,6 +181,7 @@ class AudioActivityTracker:
             pcm_bytes,
             bit_depth=bit_depth,
             dead_signal_threshold_db=self.dead_signal_threshold_db,
+            dead_peak_lsb_threshold=self.dead_peak_lsb_threshold,
         )
         self.last_db = metrics.ac_rms_db
         self._last_pcm_elapsed = elapsed_secs
@@ -337,6 +341,8 @@ class AudioActivityTracker:
             "silence_threshold_db": self.silence_threshold_db,
             "no_audio_timeout_secs": self.no_audio_timeout_secs,
             "dead_signal_threshold_db": self.dead_signal_threshold_db,
+            "dead_peak_lsb_threshold": self.dead_peak_lsb_threshold,
+            "break_grace_secs": self.break_grace_secs,
         }
 
 
@@ -347,6 +353,8 @@ def analyze_wav_activity(
     silence_threshold_db: float = -48.0,
     no_audio_timeout_secs: float = 15.0,
     dead_signal_threshold_db: float = -78.0,
+    dead_peak_lsb_threshold: int = 4,
+    break_grace_secs: float = 0.6,
     cache_to_sidecar: bool = True,
 ) -> dict[str, Any] | None:
     """Scan a WAV file sequentially in 0.5s windows to detect silence and dead-mic spans."""
@@ -378,6 +386,8 @@ def analyze_wav_activity(
             silence_threshold_db=silence_threshold_db,
             no_audio_timeout_secs=no_audio_timeout_secs,
             dead_signal_threshold_db=dead_signal_threshold_db,
+            dead_peak_lsb_threshold=dead_peak_lsb_threshold,
+            break_grace_secs=break_grace_secs,
         )
 
         # Sample a compact 4KB slice every 0.5s using seek() to cut SD card read I/O on Pi 3B
