@@ -100,9 +100,10 @@ Discover all capture sources across ALSA, PipeWire, PulseAudio, and Bluetooth:
 
 ### 5. Station Parameters, Audio Quality & LAN Auth
 Tune every recording and detection parameter cleanly without SSHing into the Pi:
-- **Chunk & Heartbeat:** `max_duration_mins`, `heartbeat_secs`, storage path (validated writable), and disk retention/auto-prune thresholds.
-- **Audio Quality ("Beats"):** `audio_format` (`wav`, `flac`, `mp3`, `opus` with power-loss safety guidance), `sample_rate`, `bit_depth`, `bitrate_kbps`, `channels`, and `live_stream_bitrate_kbps`.
-- **Silence & Dead-Mic DSP:** Configure `Silence Window Duration` (`60s` default), `Silence Threshold` (`-48 dBFS`), `No-Audio Timeout` (`15s`), and `Dead-Signal Floor` (`-78 dBFS`).
+- **Chunk & Heartbeat:** `max_duration_mins`, `heartbeat_secs`, storage path (validated writable), `filename_prefix`, daily `YYYY-MM-DD` subfolder organization, disk-space reserve / max-age retention pruning.
+- **Audio Quality ("Beats"):** `audio_format` (`wav`, `flac`, `mp3`, `opus` with power-loss safety guidance), `sample_rate`, `bit_depth`, `bitrate_kbps`, `flac_compression_level`, `channels`, and `live_stream_bitrate_kbps`.
+- **Silence & Dead-Mic DSP:** Configure `Silence Window Duration` (`60s` default), `Silence Threshold` (`-48 dBFS`), `No-Audio Timeout` (`15s`), `Dead-Signal Floor` (`-78 dBFS`), plus advanced LSB peak threshold and break-grace debounce.
+- **Advanced Runtime Tuning:** Expand **Advanced Capture, Storage, Silence, Heatmap & Dashboard Settings** to tune ALSA `plughw`, startup settle delay, device polling & retry backoffs, live-stream client ring buffer size, heatmap intensity thresholds, page size, Bluetooth scan timeout, session TTL, and log verbosity.
 - **Optional LAN Auth:** Disabled by default for trusted LANs; toggle **Username & Password** and/or **API Token** auth with token rotation in one click.
 - Apply changes safely on **Next Chunk Rollover** or trigger **Apply & Restart Chunk Now** with confirmation.
 
@@ -202,17 +203,27 @@ recorder:
   max_duration_mins: 30
   heartbeat_secs: 5
   storage_dir: /home/ka/.recordings/digiv1.1
+  filename_prefix: recording     # Safe filename prefix ([A-Za-z0-9._-])
+  organize_by_date_dir: false    # Write chunks into storage_dir/YYYY-MM-DD/
   auto_record_on_plugin: true
   retention_min_free_mb: 500
+  retention_max_age_days: null   # Optional age limit (1..3650 days; null = keep)
   auto_prune_oldest: false
   preferred_device: usb:4c4a:4155
   fallback_device: null
   backend_preference: auto       # auto | alsa | pipewire | pulseaudio | mock
+  alsa_use_plughw: auto          # auto | always | never
   apply_mode: next_chunk         # next_chunk | immediate
+  startup_delay_secs: 2.0
+  device_poll_secs: 2.0
+  retry_backoff_initial_secs: 1.0
+  retry_backoff_max_secs: 10.0
+  live_max_client_frames: 24
   quality:
     sample_rate: 48000           # 8000..96000
     bit_depth: 16                # 16 | 24 | 32
     bitrate_kbps: 128            # Used for mp3 / opus
+    flac_compression_level: 4    # 0..8
     channels: 1                  # 1 (Mono) | 2 (Stereo)
     audio_format: wav            # wav | flac | mp3 | opus
     live_stream_bitrate_kbps: 96
@@ -221,12 +232,29 @@ recorder:
     silence_threshold_db: -48.0
     no_audio_timeout_secs: 15
     dead_signal_threshold_db: -78.0
+    dead_peak_lsb_threshold: 4
+    break_grace_secs: 0.6
 dashboard:
   host: 0.0.0.0
   port: 8080
   auth_enabled: false
   auth_mode: password            # password | token | both
   auth_username: admin
+  session_ttl_hours: 168
+  allow_delete: true
+  default_page_size: 30
+  sse_interval_secs: 1.0
+  platform_cache_ttl_secs: 30.0
+  bluetooth_scan_secs: 5
+heatmap:
+  auto_analyze_on_day_click: true
+  day_level_thresholds_mins: [60, 240, 600]
+  hour_level_thresholds_mins: [15, 30, 45]
+logging:
+  level: INFO                    # DEBUG | INFO | WARNING | ERROR
+  max_bytes: 2097152
+  backup_count: 3
+  json_logs: false
 ```
 
 > Full parameter descriptions, Antigravity workspace automation, and optional MCP setup live in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
@@ -235,7 +263,7 @@ dashboard:
 
 ## Testing
 
-All **43 automated tests** run without physical mic hardware, Bluetooth adapters, or root access:
+All **46 automated tests** run without physical mic hardware, Bluetooth adapters, or root access:
 
 ```bash
 .venv/bin/pytest -v

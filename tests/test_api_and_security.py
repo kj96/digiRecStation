@@ -339,3 +339,167 @@ def test_html_dashboard_and_login_pages(tmp_path: Path) -> None:
     assert r_redir.headers["location"] == "/login"
     assert auth_client.get("/login").status_code == 200
 
+
+def test_extended_config_put_and_downstream_effects(tmp_path: Path) -> None:
+    from datetime import datetime
+    from digirec.audio.integrity import write_recording_metadata
+
+    rec_dir = tmp_path / "recordings"
+    rec_dir.mkdir(parents=True, exist_ok=True)
+    rt_dir = tmp_path / "run"
+    rt_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = tmp_path / "config.yaml"
+
+    cfg = AppConfig(runtime_dir=str(rt_dir), log_dir=str(tmp_path / "logs"))
+    cfg.recorder.storage_dir = str(rec_dir)
+    cfg.dashboard.auth_enabled = False
+    cfg.dashboard.auth_password_hash = hash_password("hunter22")
+    save_config(cfg, cfg_path)
+
+    scan_durations: list[int] = []
+
+    def bt_runner(cmd: list[str], _t: float) -> tuple[int, str, str]:
+        if cmd == ["bluetoothctl", "show"]:
+            return 0, "Controller 00:11:22:33:44:55\n", ""
+        if len(cmd) >= 4 and cmd[:2] == ["bluetoothctl", "--timeout"]:
+            scan_durations.append(int(cmd[2]))
+            return 0, "Discovery started", ""
+        return 0, "", ""
+
+    services = FakeServices(
+        config_path=cfg_path, mock_mode=True, bt_manager=BluetoothManager(runner=bt_runner)
+    )
+    client = TestClient(create_app(config_path=cfg_path, mock_mode=True, services=services))
+
+    # Populate 15 small valid WAV files so we can test default_page_size=12 and custom heatmap levels
+    base_hdr = build_wav_header(8000, 1, 16, 16000)
+    wav_payload = base_hdr + b"\x00" * 16000  # 1.0s audio each
+    now_dt = datetime.now().replace(minute=0, second=0, microsecond=0)
+    day_prefix = now_dt.strftime("%Y%m%d")
+    for idx in range(15):
+        fname = rec_dir / f"recording_{day_prefix}_{idx:02d}0000.wav"
+        fname.write_bytes(wav_payload)
+        write_recording_metadata(
+            fname,
+            {
+                "started_at": (now_dt.replace(hour=idx % 12)).isoformat(),
+                "silence_spans": [],
+                "no_audio_spans": [],
+                "silence_min_duration_secs": 60,
+                "silence_threshold_db": -48.0,
+                "no_audio_timeout_secs": 15,
+                "dead_signal_threshold_db": -78.0,
+            },
+        )
+
+    r_put = client.put(
+        "/api/config",
+        json={
+            "filename_prefix": "meeting",
+            "organize_by_date_dir": True,
+            "retention_max_age_days": 14,
+            "alsa_use_plughw": "always",
+            "startup_delay_secs": 1.5,
+            "device_poll_secs": 4.0,
+            "retry_backoff_initial_secs": 1.5,
+            "retry_backoff_max_secs": 20.0,
+            "live_max_client_frames": 48,
+            "quality": {
+                "sample_rate": 48000,
+                "bit_depth": 16,
+                "bitrate_kbps": 128,
+                "channels": 1,
+                "audio_format": "flac",
+                "flac_compression_level": 7,
+                "live_stream_bitrate_kbps": 96,
+            },
+            "activity": {
+                "silence_min_duration_secs": 30,
+                "silence_threshold_db": -42.0,
+                "no_audio_timeout_secs": 10,
+                "dead_signal_threshold_db": -72.0,
+                "dead_peak_lsb_threshold": 12,
+                "break_grace_secs": 1.2,
+            },
+            "heatmap": {
+                "auto_analyze_on_day_click": False,
+                "day_level_thresholds_mins": [1, 5, 10],
+                "hour_level_thresholds_mins": [1, 2, 3],
+            },
+            "logging": {
+                "level": "DEBUG",
+                "max_bytes": 1048576,
+                "backup_count": 5,
+                "json_logs": True,
+            },
+            "default_page_size": 12,
+            "bluetooth_scan_secs": 8,
+            "sse_interval_secs": 0.5,
+            "platform_cache_ttl_secs": 60.0,
+            "allow_delete": False,
+            "session_ttl_hours": 12,
+        },
+    )
+    assert r_put.status_code == 200
+    saved = r_put.json()["config"]
+    assert saved["recorder"]["filename_prefix"] == "meeting"
+    assert saved["recorder"]["organize_by_date_dir"] is True
+    assert saved["recorder"]["retention_max_age_days"] == 14
+    assert saved["recorder"]["alsa_use_plughw"] == "always"
+    assert saved["recorder"]["quality"]["flac_compression_level"] == 7
+    assert saved["recorder"]["activity"]["dead_peak_lsb_threshold"] == 12
+    assert saved["dashboard"]["default_page_size"] == 12
+    assert saved["dashboard"]["bluetooth_scan_secs"] == 8
+    assert saved["heatmap"]["day_level_thresholds_mins"] == [1, 5, 10]
+    assert saved["logging"]["json_logs"] is True
+
+    # default_page_size applied when page_size omitted
+    r_files = client.get("/api/files")
+    assert r_files.status_code == 200
+    assert r_files.json()["page_size"] == 12
+    assert len(r_files.json()["items"]) == 12
+
+    # allow_delete=False blocks deletions
+    first_rel = r_files.json()["items"][0]["rel_path"]
+    assert client.delete(f"/api/files/{first_rel}").status_code == 403
+
+    # Bluetooth scan uses configured bluetooth_scan_secs when duration_secs omitted
+    r_bt = client.post("/api/devices/bluetooth/scan", json={})
+    assert r_bt.status_code == 200
+    assert 8 in scan_durations
+
+    # Clearing retention_max_age_days works cleanly
+    r_clear = client.put("/api/config", json={"clear_retention_max_age": True, "auth_enabled": True})
+    assert r_clear.status_code == 200
+    assert r_clear.json()["config"]["recorder"]["retention_max_age_days"] is None
+
+    # Login cookie max-age uses configured session_ttl_hours (12h = 43200s)
+    r_login = client.post("/api/auth/login", json={"username": "admin", "password": "hunter22"})
+    assert r_login.status_code == 200
+    set_cookie = r_login.headers.get("set-cookie", "")
+    assert "Max-Age=43200" in set_cookie
+
+    # Verify custom heatmap day threshold [1, 5, 10] mins assigns level=2 when day has >= 1.5 mins
+    long_hdr = build_wav_header(8000, 1, 16, 16000 * 90)
+    long_wav = rec_dir / f"recording_{day_prefix}_230000.wav"
+    long_wav.write_bytes(long_hdr + b"\x00" * (16000 * 90))
+    write_recording_metadata(
+        long_wav,
+        {
+            "started_at": now_dt.replace(hour=23).isoformat(),
+            "silence_spans": [],
+            "no_audio_spans": [],
+            "silence_min_duration_secs": 30,
+            "silence_threshold_db": -42.0,
+            "no_audio_timeout_secs": 10,
+            "dead_signal_threshold_db": -72.0,
+            "dead_peak_lsb_threshold": 12,
+            "break_grace_secs": 1.2,
+        },
+    )
+    r_hm = client.get(f"/api/heatmap/year?year={now_dt.year}")
+    assert r_hm.status_code == 200
+    target_month = next(m for m in r_hm.json()["months"] if m["month"] == now_dt.month)
+    target_day = next(d for d in target_month["days"] if d["day"] == now_dt.day)
+    assert target_day["level"] == 2
+
