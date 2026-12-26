@@ -1,68 +1,281 @@
+<div align="center">
+
+<img src="docs/images/hero-banner.jpg" alt="digiRecStation — 24/7 Headless Audio Recording Station & LAN Dashboard" width="100%" />
+
 # digiRecStation
 
-Always-on, headless USB and wireless audio recording station with crash-safe chunk recovery, cross-platform Linux audio backend support (ALSA, PipeWire, PulseAudio, BlueZ), and a low-footprint FastAPI LAN dashboard designed to run comfortably on a **Raspberry Pi 3B (1 GB RAM)** as well as **Ubuntu** hosts.
+**An always-on, crash-safe USB & wireless audio recording station with a lightweight LAN web dashboard for Raspberry Pi and Linux.**
 
-## Hardware & Baseline Compatibility
-- **Tested USB Receiver:** Digitek 2-in-1 wireless mic USB-C receiver (`VID:PID 4c4a:4155`, Jieli Technology USB Composite Device) exposed in ALSA as `hw:CARD=Device,DEV=0` (`48000 Hz`, `S16_LE`, mono). Wireless transmitters typically run 4–6 h on battery at ~10–20 m range; RF dropouts and USB reconnects are handled automatically.
-- **Backward Compatibility:** Preserves existing recordings in `/home/ka/.recordings/digiv1.1/` and migrates smoothly from the legacy single-script `usb-mic-record.service` (`/opt/digiRecStation/start_recording.sh`) without overwriting live audio.
-- **Supported Targets:** Raspberry Pi OS / Debian (`aarch64`, `armv7l`) and Ubuntu (`aarch64`, `x86_64`) with `systemd`.
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-1a73e8?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Uvicorn-009688?style=flat-square&logo=fastapi&logoColor=white)](src/digirec/web/app.py)
+[![Platform](https://img.shields.io/badge/Platform-Raspberry%20Pi%20OS%20%7C%20Debian%20%7C%20Ubuntu-34a853?style=flat-square&logo=linux&logoColor=white)](docs/ARCHITECTURE.md)
+[![Audio](https://img.shields.io/badge/Audio-ALSA%20%7C%20PipeWire%20%7C%20PulseAudio%20%7C%20BlueZ-ea4335?style=flat-square)](src/digirec/devices/discovery.py)
+[![Tests](https://img.shields.io/badge/Tests-43%20Passing-137333?style=flat-square)](docs/TESTING.md)
 
-## Key Features
-- **Decoupled Recording Daemon (`digirec-recorder.service`):** Continuous chunked recording (`wav`, `flac`, `mp3`, `opus`) with `SIGINT`/`SIGTERM`/`SIGHUP` handling, WAV `RIFF`/`data` header repair on sudden disconnect, `os.fsync()` on chunk close, and `<= 44`-byte stub cleanup.
-- **Zero-Interruption Live Stream Tee:** Non-blocking UNIX socket fan-out (`live.sock`) so opening, pausing, or dropping browser live-listen tabs or crashing the web server never interrupts disk recording.
-- **Stable Device Matching:** Resolves devices by persistent USB `VID:PID`, ALSA `CARD=<id>`, PipeWire/PulseAudio node name, or Bluetooth MAC—never volatile card indices (`hw:0,0`).
-- **LAN Web Dashboard (`digirec-dashboard.service`):**
-  - Clean light/white Google-style UI (with optional dark mode toggle) and live system health header (chunk progress, disk free & estimated remaining hours, CPU/RAM/temp).
-  - **Activity Heatmap** (separate from Recordings): GitHub-style monthwise calendar view that drills down on month click into a 24-hour-by-day availability matrix and hourly recording breakdown.
-  - Parameters editor for chunk duration, audio quality & heartbeat interval (`sample_rate`, `bit_depth`, `bitrate_kbps`, `channels`, `audio_format`, `heartbeat_secs`), storage path, and optional LAN authentication.
-  - Audio Device Manager with primary/fallback assignment, validated USB `udev` rule registration, and BlueZ Bluetooth scan/pair/connect.
-  - Live Audio Stream View with Web Audio PCM playback + real-time VU meter.
-  - Path-jailed Recordings Browser with search/filtering, one-click WAV header repair, and HTML5 Media Player with HTTP `Range` (`206 Partial Content`) seeking.
+[Features](#features) • [Architecture](#architecture) • [Dashboard Tour](#dashboard-tour--screenshots) • [Quick Start](#quick-start) • [Usage & CLI](#usage--cli) • [Configuration](#configuration-reference) • [Troubleshooting](#troubleshooting)
 
-## Quickstart
+</div>
 
-### 1. Local Development (No Physical Mic Required)
+---
+
+## Why digiRecStation?
+
+Unattended field and studio audio stations face real-world hardware failures: wireless mic batteries die after 4–6 hours while the USB receiver stays plugged in, transmitters drop out of RF range, USB dongles re-enumerate across card indices, and browser tabs disconnect mid-stream.
+
+**digiRecStation** is engineered specifically to survive these events on constrained hardware like a **Raspberry Pi 3B (`1 GB` RAM, microSD storage)** as well as **Ubuntu Desktop/Server (`aarch64` / `x86_64`)**:
+
+- **Zero-dependency signal resilience:** Automatically repairs WAV `RIFF`/`data` headers on sudden disconnect, deletes empty `<= 44`-byte stubs, and flushes via `os.fsync()` on chunk boundaries without excessive microSD wear.
+- **Strict recorder/web isolation:** The capture daemon runs independently from FastAPI/Uvicorn. Even if a browser hangs or the web server crashes, disk recording continues uninterrupted.
+- **Tiny footprint:** Uses ~50–90 MB RAM combined—no Node.js runtime or heavy frontend build step on the Raspberry Pi.
+
+---
+
+## Features
+
+| Category | Capabilities |
+| :--- | :--- |
+| **Reliable Capture** | Configurable chunked recording (`wav`, `flac`, `mp3`, `opus`), `SIGINT`/`SIGTERM`/`SIGHUP` graceful drain, WAV header auto-repair, stub cleanup, and low-disk reserve protection / optional auto-pruning. |
+| **Signal & Dead-Mic DSP** | Zero-dependency DC-removed RMS & variance analyzer detects **long silence windows** (`>= 60s` configurable) and **no-audio / battery-dead transmitters** (`<= -78 dBFS` / flatline or stream stall) in real time. |
+| **Activity Heatmap** | Separate **GitHub-style monthwise calendar** that drills down on month click into a **Days × 24 Hours** availability matrix and hourly file timeline with silence (`•`) and unavailable (`!`) indicators. |
+| **Cross-Platform Audio** | Auto-detects **bare ALSA** (`arecord` on Pi OS Lite), **PipeWire** (`pw-record`), **PulseAudio** (`parec`), and **BlueZ** (`bluetoothctl`), preventing desktop `Device or resource busy` errors. |
+| **Stable Device Matching** | Resolves mics by USB `VID:PID`, ALSA `CARD=<id>`, PipeWire/Pulse node name, or Bluetooth MAC—never volatile card numbers (`hw:0,0`). |
+| **Live Listen Tee** | Non-blocking UNIX socket fan-out (`live.sock`) feeds a low-latency WebSocket PCM player + real-time VU meter (`dBFS`) and a direct HTTP WAV stream (`/api/stream/live`). |
+| **Path-Jailed File Browser** | Search and filter recordings by format, integrity, date, and directory; stream in an HTML5 player with **HTTP `206 Partial Content`** seeking, speed (`0.75x–2x`), `±10s` skip, and one-click WAV header repair. |
+| **Security & Operations** | `realpath` path-traversal/symlink jailing, CSRF origin/token guards, optional LAN password/token auth, narrow `sudo`-scoped `udev` helper, and idempotent `install.sh` / `update.sh` (with automatic rollback). |
+
+---
+
+## Architecture
+
+<img src="docs/images/architecture-diagram.jpg" alt="digiRecStation Hardware & System Architecture" width="100%" />
+
+1. **`udev` (`99-usb-mic.rules`)** detects USB audio plug/unplug events (e.g. Digitek `4c4a:4155`) and signals `digirec-recorder.service` (`SIGUSR1`) to probe and capture immediately.
+2. **`digirec-recorder.service`** captures a single raw PCM stream from the active backend (`ALSA`, `PipeWire`, `PulseAudio`, or `Mock`), writes audio chunks directly to storage, tracks live DSP silence/dead-mic metrics, and publishes telemetry to `/run/digirecstation/status.json`.
+3. **Non-blocking Live Tee (`live.sock`)** fans out PCM frames through bounded drop-oldest queues—if zero listeners are connected or a browser tab drops, disk writes are never delayed.
+4. **`digirec-dashboard.service`** serves the single-worker FastAPI + Uvicorn LAN dashboard on port `8080`, delegating USB `udev` rule updates strictly through `/usr/local/sbin/digirec-udev-helper --stdin`.
+
+> For deep internals, WAV chunk offsets, and the Pi OS vs Ubuntu matrix, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+---
+
+## Dashboard Tour & Screenshots
+
+Every view shares a persistent **System Status & Health Header** showing the active chunk progress, capture device & live signal state (`Active`, `Silence`, or `Unavailable`), free storage + estimated remaining hours, and host CPU/RAM/SoC temperature.
+
+### 1. Activity Heatmap (Monthwise & 24-Hour Availability)
+Inspect recording coverage across the entire year at a glance without cluttering the Recordings list:
+- **Monthwise View:** GitHub-style calendar for every month with total hours, active days, chunk counts, **silence markers (`•`)**, and **no-audio / mic-off alerts (`!`)**.
+- **24-Hour Drill-Down:** Clicking any month opens a **Day × 24 Hours** (`00`–`23`) grid; clicking a day or hour reveals per-hour bars and playable recordings overlapping that hour.
+- **Scan Silence:** Backfills historical `.wav` files cleanly into `.meta.json` sidecars on demand.
+
+<img src="docs/images/dashboard-heatmap.png" alt="Activity Heatmap with Monthwise Grid, Silence Dots, and Signal Unavailable Alert" width="100%" />
+
+---
+
+### 2. Recordings Library & Media Player
+Browse recordings across directories with full-text search, format/integrity/date filters, sorting, and pagination.
+- Includes a sticky HTML5 audio player supporting **HTTP Byte-Range (`206`) seeking**, `0.75x–2.0x` playback speed, `±10s` skip buttons, downloads, safe delete confirmation, and one-click **Repair Header** for any damaged WAV file.
+
+<img src="docs/images/dashboard-recordings.jpg" alt="Recordings Library with Live Status, Integrity Badges, and Playback Controls" width="100%" />
+
+---
+
+### 3. Live Listen (Non-Blocking Audio Stream)
+Monitor the microphone in real time from any desktop or mobile browser on your LAN:
+- Streams raw PCM over `/ws/live` to Web Audio API with a live **dBFS VU meter**, **Mute** toggle, **Gain** slider, and automatic reconnect across chunk rollovers—or open `/api/stream/live` directly in VLC / another tab.
+
+<img src="docs/images/dashboard-live-listen.png" alt="Live Audio Stream Tab with Real-Time VU Meter and Gain Control" width="100%" />
+
+---
+
+### 4. Audio Device Manager & BlueZ Pairing
+Discover all capture sources across ALSA, PipeWire, PulseAudio, and Bluetooth:
+- Assign **Primary** and **Fallback** capture devices using persistent IDs (e.g., `usb:4c4a:4155`).
+- Register new USB microphones by `VID:PID` and friendly label to update `/etc/udev/rules.d/99-usb-mic.rules` safely.
+- Scan, pair, trust, connect, and disconnect Bluetooth microphones via BlueZ (`bluetoothctl`).
+
+<img src="docs/images/dashboard-devices.png" alt="Audio Device Manager with USB udev Registration and BlueZ Controls" width="100%" />
+
+---
+
+### 5. Station Parameters, Audio Quality & LAN Auth
+Tune every recording and detection parameter cleanly without SSHing into the Pi:
+- **Chunk & Heartbeat:** `max_duration_mins`, `heartbeat_secs`, storage path (validated writable), and disk retention/auto-prune thresholds.
+- **Audio Quality ("Beats"):** `audio_format` (`wav`, `flac`, `mp3`, `opus` with power-loss safety guidance), `sample_rate`, `bit_depth`, `bitrate_kbps`, `channels`, and `live_stream_bitrate_kbps`.
+- **Silence & Dead-Mic DSP:** Configure `Silence Window Duration` (`60s` default), `Silence Threshold` (`-48 dBFS`), `No-Audio Timeout` (`15s`), and `Dead-Signal Floor` (`-78 dBFS`).
+- **Optional LAN Auth:** Disabled by default for trusted LANs; toggle **Username & Password** and/or **API Token** auth with token rotation in one click.
+- Apply changes safely on **Next Chunk Rollover** or trigger **Apply & Restart Chunk Now** with confirmation.
+
+<img src="docs/images/dashboard-parameters.png" alt="Station Parameters Editor with Audio Quality, Silence Thresholds, and Optional LAN Auth" width="100%" />
+
+---
+
+## Quick Start
+
+### Tested Hardware Baseline
+- **Primary Target:** Raspberry Pi 3B (`aarch64`, 1 GB RAM) running Raspberry Pi OS / Debian (`bookworm` / `trixie`)
+- **Also Supported:** Ubuntu Server & Desktop (`aarch64`, `x86_64`) with `systemd`
+- **Baseline Microphone:** Digitek 2-in-1 Wireless Mic USB-C Receiver (`VID:PID 4c4a:4155`, ALSA `hw:CARD=Device,DEV=0`, `48000 Hz`, `S16_LE`, Mono)
+
+### 1. Local Development (Works With or Without a Mic)
 ```bash
-./scripts/dev.sh --mock
+git clone <your-repo-url> digiRecStation
+cd digiRecStation
+
+# Create local venv & install with dev/test tools
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+
+# Start recorder + auto-reloading dashboard writing safely to ./.dev_data/
+./scripts/dev.sh --mock      # Use synthetic audio when no USB mic is attached
+./scripts/dev.sh --real      # Capture from your plugged-in USB/PipeWire mic
 ```
-Opens the dashboard at `http://127.0.0.1:8080` and writes synthetic PCM chunks into `./.dev_data/recordings/`. Use `--dry-run` to preview actions first.
+Open **`http://127.0.0.1:8080`** in your browser.
 
 ### 2. Fresh Production Install (Raspberry Pi OS / Ubuntu)
 ```bash
+# Preview all actions first
 sudo ./scripts/install.sh --dry-run
+
+# Install to /opt/digiRecStation, configure systemd + udev, and start on :8080
 sudo ./scripts/install.sh
 ```
-Installs into `/opt/digiRecStation`, creates `/etc/digirecstation/config.yaml`, preserves `/home/ka/.recordings/digiv1.1`, configures `systemd` services and `udev` rules, and starts the station on port `8080`.
+Useful flags: `--install-dir DIR`, `--storage-dir DIR`, `--config-dir DIR`, `--user USER`, `--skip-apt`, `--dry-run`.
 
-### 3. Safe Upgrade & Legacy Migration (With Automatic Rollback)
+### 3. Safe Upgrade & Legacy Migration (With Rollback)
+Upgrading from an earlier version or migrating from the legacy `usb-mic-record.service` (`/opt/digiRecStation/start_recording.sh`) preserves all recordings in `/home/ka/.recordings/digiv1.1/` untouched:
 ```bash
 sudo ./scripts/update.sh --dry-run
 sudo ./scripts/update.sh
 ```
-Backs up existing config/units, drains active recordings via `SIGINT`, migrates legacy `usb-mic-record.service` settings while leaving `/home/ka/.recordings/digiv1.1/` untouched, restarts services, runs health smoke checks, and automatically rolls back on failure.
+`update.sh` creates a timestamped backup in `/var/backups/digirecstation/`, drains active recordings via `SIGINT` so WAV headers repair & `fsync`, migrates config, updates units, runs `/api/health` smoke checks, and automatically rolls back on failure.
 
-### 4. Troubleshooting Quick Checks
+### 4. Clean Uninstall
 ```bash
-# Check service status and logs
-systemctl status digirec-recorder digirec-dashboard
-journalctl -u digirec-recorder -u digirec-dashboard -n 100 --no-pager
+# Removes services, udev rules, and /opt/digiRecStation while keeping all recordings by default
+sudo ./scripts/uninstall.sh --dry-run
+sudo ./scripts/uninstall.sh
+```
+Pass `--purge-recordings` and/or `--purge-config` only if you explicitly want to delete audio files or `/etc/digirecstation/`.
 
-# Inspect detected platform and audio devices
+---
+
+## Usage & CLI
+
+### `digirec-ctl` Administrative CLI
+```bash
+# Inspect detected OS, audio stack (alsa/pipewire/pulseaudio), disk, and RAM/CPU
 /opt/digiRecStation/.venv/bin/digirec-ctl status
+
+# List discovered capture devices with persistent IDs
 /opt/digiRecStation/.venv/bin/digirec-ctl devices
 
-# Repair a truncated WAV manually
+# Repair a truncated WAV file manually (and clean <=44-byte empty stubs)
 /opt/digiRecStation/.venv/bin/digirec-ctl repair /home/ka/.recordings/digiv1.1/recording_example.wav
-
-
-# RESTART
-# Restart both services and verify
-sudo systemctl restart digirec-recorder digirec-dashboard
-sudo systemctl status digirec-recorder digirec-dashboard --no-pager
-curl -fsS http://127.0.0.1:8080/
 ```
 
-## Documentation
-- [Architecture & Data Flow](docs/ARCHITECTURE.md)
-- [Development Guide & Antigravity Workspace](docs/DEVELOPMENT.md)
-- [Testing & Hardware Verification](docs/TESTING.md)
+### Key HTTP & WebSocket Endpoints
+| Method & Path | Purpose |
+| :--- | :--- |
+| `GET /api/health` | Public liveness & recorder state probe (`200 OK`) |
+| `GET /api/status` & `GET /api/status/stream` | Full recorder, signal-state, storage, and host health snapshot / SSE stream |
+| `GET /api/config` & `PUT /api/config` | Read and atomically update configuration (`/etc/digirecstation/config.yaml`) |
+| `POST /api/recorder/command` | Send `rollover_now`, `reload_config`, or `reprobe` signal to recorder |
+| `GET /api/devices` & `POST /api/devices/preferred` | List ALSA/PipeWire/Pulse/BlueZ devices and set primary/fallback IDs |
+| `POST /api/devices/register` | Register USB `VID:PID` and update udev rules via `digirec-udev-helper` |
+| `POST /api/devices/bluetooth/{scan,pair,disconnect}` | Manage BlueZ microphones cleanly |
+| `GET /api/heatmap/{year,month,day}` & `POST /api/heatmap/analyze` | Year, Day×24h matrix, hourly timeline, and silence/dead-mic WAV scanner |
+| `GET /api/files` | Search, filter, sort, and paginate recordings inside jailed storage root |
+| `GET /api/files/stream/{path}` | HTTP `Range` (`206 Partial Content`) media streaming for browser seeking |
+| `POST /api/files/repair/{path}` & `DELETE /api/files/{path}` | Repair damaged WAV RIFF/data headers or delete recordings |
+| `WS /ws/live` & `GET /api/stream/live` | Real-time PCM + VU telemetry WebSocket and HTTP WAV stream |
+
+---
+
+## Configuration Reference
+
+Default configuration lives at `/etc/digirecstation/config.yaml` (override with `DIGIREC_CONFIG` or `--config`):
+
+```yaml
+schema_version: 2
+recorder:
+  max_duration_mins: 30
+  heartbeat_secs: 5
+  storage_dir: /home/ka/.recordings/digiv1.1
+  auto_record_on_plugin: true
+  retention_min_free_mb: 500
+  auto_prune_oldest: false
+  preferred_device: usb:4c4a:4155
+  fallback_device: null
+  backend_preference: auto       # auto | alsa | pipewire | pulseaudio | mock
+  apply_mode: next_chunk         # next_chunk | immediate
+  quality:
+    sample_rate: 48000           # 8000..96000
+    bit_depth: 16                # 16 | 24 | 32
+    bitrate_kbps: 128            # Used for mp3 / opus
+    channels: 1                  # 1 (Mono) | 2 (Stereo)
+    audio_format: wav            # wav | flac | mp3 | opus
+    live_stream_bitrate_kbps: 96
+  activity:
+    silence_min_duration_secs: 60
+    silence_threshold_db: -48.0
+    no_audio_timeout_secs: 15
+    dead_signal_threshold_db: -78.0
+dashboard:
+  host: 0.0.0.0
+  port: 8080
+  auth_enabled: false
+  auth_mode: password            # password | token | both
+  auth_username: admin
+```
+
+> Full parameter descriptions, Antigravity workspace automation, and optional MCP setup live in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+---
+
+## Testing
+
+All **43 automated tests** run without physical mic hardware, Bluetooth adapters, or root access:
+
+```bash
+.venv/bin/pytest -v
+bash -n digiRecStation/*.sh scripts/*.sh .agents/plugins/digirec-toolkit/scripts/post_edit_check.sh
+agy plugin validate --strict .agents/plugins/digirec-toolkit
+```
+
+See [docs/TESTING.md](docs/TESTING.md) for the Raspberry Pi 3B USB hot-unplug checklist, manual UI QA script, and 4–6 hour soak test procedure.
+
+---
+
+## Troubleshooting
+
+```bash
+# 1. Check service health & live journal logs
+systemctl status digirec-recorder digirec-dashboard --no-pager
+journalctl -u digirec-recorder -u digirec-dashboard -n 80 --no-pager
+
+# 2. Watch real-time signal state (active / silent / unavailable) and dBFS
+watch -n 1 'python3 -c "import json; d=json.load(open(\"/run/digirecstation/status.json\")); print(d[\"state\"], d[\"audio_input_state\"], d[\"audio_level_db\"], \"sil:\", d[\"current_silence_secs\"], \"unavail:\", d[\"current_unavailable_secs\"])"'
+
+# 3. Verify API health locally on the Pi
+curl -sS http://127.0.0.1:8080/api/health
+```
+
+- **Ubuntu Desktop `Device or resource busy`:** Keep `backend_preference: auto` (or `pipewire`) so `pw-record` / `parec` captures cleanly alongside your desktop sound server.
+- **`Signal: Unavailable` while USB receiver is green/online:** Check the wireless transmitter battery, power switch, or range (`~10–20 m`)—the receiver outputs digital zeros/idle floor (`<= -78 dBFS`) when no mic is linked.
+- **Permission denied on `/etc/digirecstation/config.yaml`:** Re-run `sudo ./scripts/update.sh --skip-pip` (or `sudo ./scripts/install.sh`) to restore `$SERVICE_USER:audio` ownership (`0750` directory / `0640` config).
+
+---
+
+## Repository Structure
+
+```text
+digiRecStation/          # Legacy v1/v2 recording shell scripts (preserved for reference)
+service/                 # Systemd units (digirec-recorder, digirec-dashboard, legacy usb-mic-record)
+udev-rules/              # USB hot-plug rule template (99-usb-mic.rules)
+scripts/                 # dev.sh, install.sh, update.sh, uninstall.sh, digirec-udev-helper
+src/digirec/             # Core Python package (audio/, config/, devices/, recorder/, web/)
+tests/                   # Automated unit, integration, API/security, heatmap & script tests
+docs/                    # ARCHITECTURE.md, DEVELOPMENT.md, TESTING.md, and images/
+.agents/                 # Antigravity workspace rules, skills, subagents, and digirec-toolkit plugin
+```
