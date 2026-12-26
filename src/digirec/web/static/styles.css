@@ -383,14 +383,19 @@ th {
 
 .hm-months-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 10px;
+}
+@media (min-width: 1100px) {
+  .hm-months-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 .hm-month-card {
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 12px;
+  padding: 10px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 .hm-month-card:hover {
@@ -400,43 +405,52 @@ th {
 .hm-month-head {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  margin-bottom: 10px;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 8px;
   cursor: pointer;
 }
 .hm-month-title {
   font-weight: 600;
   color: var(--text);
-  font-size: 0.95rem;
+  font-size: 0.88rem;
+  line-height: 1.2;
 }
 .hm-month-card:hover .hm-month-title { color: var(--accent-strong); }
-.hm-month-meta { font-size: 0.78rem; color: var(--muted); }
+.hm-month-meta { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+.hm-files-pill {
+  padding: 2px 7px;
+  font-size: 0.7rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 
 .hm-cal-wrap {
   display: flex;
-  gap: 6px;
+  gap: 5px;
   align-items: flex-start;
 }
 .hm-dow-col {
   display: grid;
-  grid-template-rows: repeat(7, 13px);
+  grid-template-rows: repeat(7, 19px);
   gap: 3px;
+  width: 10px;
   font-size: 9px;
   color: var(--muted);
-  line-height: 13px;
+  line-height: 19px;
   user-select: none;
 }
 .hm-week-grid {
   display: grid;
-  grid-template-rows: repeat(7, 13px);
+  grid-template-rows: repeat(7, 19px);
   grid-auto-flow: column;
-  grid-auto-columns: 13px;
+  grid-auto-columns: 19px;
   gap: 3px;
 }
 .hm-day-btn {
   position: relative;
-  width: 13px;
-  height: 13px;
+  width: 19px;
+  height: 19px;
   padding: 0;
   border-radius: 3px;
   border: 1px solid transparent;
@@ -444,7 +458,7 @@ th {
 }
 .hm-day-btn.hm-lvl-0 { border-color: var(--hm-0-border); }
 .hm-day-btn:hover { outline: 2px solid var(--accent); outline-offset: 1px; }
-.hm-day-empty { width: 13px; height: 13px; visibility: hidden; }
+.hm-day-empty { width: 19px; height: 19px; visibility: hidden; }
 
 /* Special symbols for Silence (• dot) and Unavailable (!) */
 .hm-all-silence {
@@ -662,4 +676,8 @@ details.advanced-panel[open] > summary {
 @media (max-width: 680px) {
   .app-shell { padding: 12px 12px 44px; }
   th:nth-child(4), td:nth-child(4) { display: none; }
+  .hm-months-grid { grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); }
+  .hm-dow-col { grid-template-rows: repeat(7, 15px); line-height: 15px; }
+  .hm-week-grid { grid-template-rows: repeat(7, 15px); grid-auto-columns: 15px; }
+  .hm-day-btn, .hm-day-empty { width: 15px; height: 15px; }
 }

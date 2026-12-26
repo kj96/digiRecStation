@@ -48,14 +48,30 @@ DEV_RUN="$DEV_ROOT/run"
 DEV_LOG="$DEV_ROOT/logs"
 DEV_CFG="$DEV_ROOT/config.yaml"
 
-# Select virtual/mock fallback if no physical Digitek USB receiver or capture card is attached
+# Select virtual/mock fallback if no physical capture device is attached
+_has_capture_device() {
+  if [[ -e "/proc/asound/Device" ]]; then
+    return 0
+  fi
+  if command -v arecord >/dev/null 2>&1 && arecord -l 2>/dev/null | grep -q "^card "; then
+    return 0
+  fi
+  if [[ "$AUDIO_STACK" == "pipewire" ]] && command -v pw-cli >/dev/null 2>&1 && pw-cli list-objects Node 2>/dev/null | grep -q "Audio/Source"; then
+    return 0
+  fi
+  if [[ "$AUDIO_STACK" == "pulseaudio" ]] && command -v pactl >/dev/null 2>&1 && pactl list short sources 2>/dev/null | grep -qv "\.monitor"; then
+    return 0
+  fi
+  return 1
+}
+
 if [[ "$MOCK_MODE" == "auto" ]]; then
-  if [[ -e "/proc/asound/Device" ]] || { command -v lsusb >/dev/null 2>&1 && lsusb | grep -qi "4c4a:4155"; }; then
+  if _has_capture_device; then
     MOCK_MODE="0"
-    log_info "Physical Digitek USB receiver detected; using live hardware capture."
+    log_info "Physical audio capture device detected; using live hardware capture."
   else
     MOCK_MODE="1"
-    log_warn "No physical USB mic detected; enabling virtual synthetic audio source fallback."
+    log_warn "No physical capture device detected; enabling virtual synthetic audio source fallback."
   fi
 fi
 
@@ -83,7 +99,7 @@ recorder:
   storage_dir: "${DEV_REC}"
   auto_record_on_plugin: true
   retention_min_free_mb: 100
-  preferred_device: "usb:4c4a:4155"
+  preferred_device: "auto"
   backend_preference: "auto"
   quality:
     sample_rate: 48000

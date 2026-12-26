@@ -185,7 +185,7 @@ class RecorderConfig(BaseModel):
     retention_min_free_mb: int = Field(default=500, ge=50, le=100000)
     retention_max_age_days: int | None = Field(default=None, ge=1, le=3650)
     auto_prune_oldest: bool = False
-    preferred_device: str = "usb:4c4a:4155"
+    preferred_device: str = "auto"
     fallback_device: str | None = None
     backend_preference: Literal["auto", "alsa", "pipewire", "pulseaudio", "mock"] = "auto"
     alsa_use_plughw: Literal["auto", "always", "never"] = "auto"

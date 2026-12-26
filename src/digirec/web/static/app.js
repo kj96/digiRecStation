@@ -301,9 +301,9 @@ function renderYearHeatmap(data) {
           <div class="hm-month-head" data-open-month="${m.month}" role="button" tabindex="0" title="Open ${escapeHtml(m.name)} ${data.year} 24-hour view">
             <div>
               <div class="hm-month-title">${escapeHtml(m.name)}</div>
-              <div class="hm-month-meta">${m.total_hours.toFixed(2)} h &bull; ${m.active_days} day(s)</div>
+              <div class="hm-month-meta">${m.total_hours.toFixed(2)}h &bull; ${m.active_days}d</div>
             </div>
-            <span class="pill">${m.total_chunks} files</span>
+            <span class="pill hm-files-pill">${m.total_chunks} files</span>
           </div>
           <div class="hm-cal-wrap">
             <div class="hm-dow-col" aria-hidden="true">
@@ -917,8 +917,12 @@ async function loadDevices() {
 
 function renderDevices(data) {
   document.getElementById("dev-stack-badge").textContent = `Audio Stack: ${data.audio_stack}`;
-  document.getElementById("dev-pref-display").textContent = data.preferred_device || "none";
+  document.getElementById("dev-pref-display").textContent = data.preferred_device || "auto";
   document.getElementById("dev-fb-display").textContent = data.fallback_device || "none";
+  const autoBtn = document.getElementById("btn-set-auto-device");
+  if (autoBtn) {
+    autoBtn.classList.toggle("primary", (data.preferred_device || "auto") === "auto");
+  }
 
   const list = document.getElementById("devices-tbody");
   list.innerHTML = (data.devices || [])
@@ -1053,6 +1057,19 @@ function renderBluetooth(bt) {
     })
   );
 }
+
+document.getElementById("btn-set-auto-device")?.addEventListener("click", async () => {
+  try {
+    await apiFetch("/api/devices/preferred", {
+      method: "POST",
+      body: JSON.stringify({ preferred_device: "auto" }),
+    });
+    showBanner("Primary capture device set to auto (any connected mic).", "ok");
+    loadDevices();
+  } catch (err) {
+    showBanner(err.message, "err");
+  }
+});
 
 document.getElementById("bt-scan-btn")?.addEventListener("click", async (e) => {
   const btn = e.target;

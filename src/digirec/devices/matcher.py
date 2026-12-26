@@ -7,11 +7,37 @@ from collections.abc import Iterable
 from digirec.devices.models import CaptureDevice
 
 
+def _pick_auto_device(online_devices: list[CaptureDevice]) -> CaptureDevice | None:
+    """Select best online non-virtual capture device (USB/registered > Bluetooth > onboard)."""
+    hardware = [d for d in online_devices if not d.is_virtual and d.backend != "mock"]
+    if not hardware:
+        return None
+    for backend in ("pipewire", "pulseaudio", "alsa", "bluetooth"):
+        for dev in hardware:
+            if dev.backend == backend and dev.registered and dev.vid_pid:
+                return dev
+    for backend in ("pipewire", "pulseaudio", "alsa"):
+        for dev in hardware:
+            if dev.backend == backend and dev.vid_pid:
+                return dev
+    for dev in hardware:
+        if dev.backend == "bluetooth" or dev.mac_address:
+            return dev
+    for backend in ("pipewire", "pulseaudio", "alsa"):
+        for dev in hardware:
+            if dev.backend == backend:
+                return dev
+    return hardware[0]
+
+
 def _match_candidate(online_devices: list[CaptureDevice], target: str | None) -> CaptureDevice | None:
     if not target:
         return None
     needle = target.strip()
     lowered = needle.lower()
+
+    if lowered in ("auto", "any"):
+        return _pick_auto_device(online_devices)
 
     # 1. Exact persistent ID match
     for dev in online_devices:
@@ -67,7 +93,8 @@ def resolve_capture_device(
 
     Never selects arbitrary numeric ALSA card indices; shifts in card index across
     reboots or USB replugs are transparent as long as VID:PID, card_id, node_name,
-    or Bluetooth MAC matches.
+    or Bluetooth MAC matches. When preferred_id is 'auto', automatically chooses
+    any connected hardware microphone across USB, ALSA, PipeWire, PulseAudio, or BlueZ.
     """
     online = [d for d in devices if d.online]
 

@@ -1,4 +1,8 @@
-# Managed by digiRecStation — triggers recorder start/reprobe on USB mic plug/unplug.
-# Device: Digitek 2-in-1 Wireless Mic USB-C Receiver (4c4a:4155)
+# Managed by digiRecStation — triggers recorder start/reprobe on USB/ALSA audio device plug/unplug.
+# Works with any USB condenser/dynamic mic, XLR audio interface, webcam mic, wireless receiver, or HAT.
+ACTION=="add|change", SUBSYSTEM=="sound", KERNEL=="card[0-9]*", RUN+="/bin/systemctl start --no-block digirec-recorder.service", RUN+="/bin/systemctl kill --signal=SIGUSR1 digirec-recorder.service"
+ACTION=="remove", SUBSYSTEM=="sound", KERNEL=="card[0-9]*", RUN+="/bin/systemctl kill --signal=SIGUSR1 digirec-recorder.service"
+
+# Explicit USB baseline rule: Digitek 2-in-1 Wireless Mic USB-C Receiver (4c4a:4155)
 ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="4c4a", ATTRS{idProduct}=="4155", RUN+="/bin/systemctl start --no-block digirec-recorder.service", RUN+="/bin/systemctl kill --signal=SIGUSR1 digirec-recorder.service"
 ACTION=="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="4c4a", ATTRS{idProduct}=="4155", RUN+="/bin/systemctl kill --signal=SIGUSR1 digirec-recorder.service"

@@ -34,7 +34,12 @@ def render_udev_rules(
 
     lines = [
         "# Managed by digiRecStation — do not edit manually if using dashboard Device Manager.",
-        "# Triggers recorder start/reprobe on USB audio device plug/unplug.",
+        "# Triggers recorder start/reprobe on any USB/ALSA audio device plug/unplug.",
+        f'ACTION=="add|change", SUBSYSTEM=="sound", KERNEL=="card[0-9]*", '
+        f'RUN+="/bin/systemctl start --no-block {service_name}", '
+        f'RUN+="/bin/systemctl kill --signal=SIGUSR1 {service_name}"',
+        f'ACTION=="remove", SUBSYSTEM=="sound", KERNEL=="card[0-9]*", '
+        f'RUN+="/bin/systemctl kill --signal=SIGUSR1 {service_name}"',
     ]
     for dev in devices:
         if not dev.enabled:

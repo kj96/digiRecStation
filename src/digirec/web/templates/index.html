@@ -212,7 +212,10 @@
         <div class="card">
           <div class="section-header">
             <h2>Capture Devices</h2>
-            <span class="pill" id="dev-stack-badge">Audio Stack: --</span>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <button id="btn-set-auto-device" class="btn sm" type="button" title="Automatically select any connected hardware microphone">Auto (Any Mic)</button>
+              <span class="pill" id="dev-stack-badge">Audio Stack: --</span>
+            </div>
           </div>
           <p class="muted">
             Primary: <span class="mono" id="dev-pref-display">--</span> &nbsp;|&nbsp;
@@ -234,7 +237,7 @@
             <form id="usb-register-form" class="form-grid">
               <div class="field">
                 <label for="usb-label">Friendly Label</label>
-                <input id="usb-label" required placeholder="Digitek Wireless Mic" />
+                <input id="usb-label" required placeholder="e.g., Studio USB Mic or Wireless Receiver" />
               </div>
               <div class="field">
                 <label for="usb-vidpid">USB VID:PID</label>

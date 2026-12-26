@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "digirecstation"
 version = "0.2.0"
-description = "Always-on headless USB/wireless audio recording station and LAN dashboard for Raspberry Pi and Ubuntu"
+description = "Always-on headless audio recording station & LAN dashboard supporting USB wired/wireless mics, XLR interfaces, and Bluetooth mics on Raspberry Pi and Linux"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

@@ -43,6 +43,12 @@ def main() -> int:
 
     lines = [
         "# Managed by digiRecStation (digirec-udev-helper)",
+        "# Universal audio card hotplug catch-all (USB mics, audio interfaces, HATs)",
+        f'ACTION=="add|change", SUBSYSTEM=="sound", KERNEL=="card[0-9]*", '
+        f'RUN+="/bin/systemctl start --no-block {service_name}", '
+        f'RUN+="/bin/systemctl kill --signal=SIGUSR1 {service_name}"',
+        f'ACTION=="remove", SUBSYSTEM=="sound", KERNEL=="card[0-9]*", '
+        f'RUN+="/bin/systemctl kill --signal=SIGUSR1 {service_name}"',
     ]
     for item in devices:
         if not isinstance(item, dict) or not item.get("enabled", True):
