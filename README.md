@@ -68,7 +68,7 @@ Inspect recording coverage across the entire year at a glance without cluttering
 - **24-Hour Drill-Down:** Clicking any month opens a **Day × 24 Hours** (`00`–`23`) grid; clicking a day or hour reveals per-hour bars and playable recordings overlapping that hour.
 - **Scan Silence:** Backfills historical `.wav` files cleanly into `.meta.json` sidecars on demand.
 
-<img src="docs/images/dashboard-heatmap.png" alt="Activity Heatmap showing Monthwise Calendar, Silence Dots, and Signal Unavailable Alert" width="100%" />
+<img src="docs/images/dashboard-heatmap.png" alt="Compact 6-Column Monthwise Recording Activity Heatmap" width="100%" />
 
 ---
 
@@ -76,7 +76,7 @@ Inspect recording coverage across the entire year at a glance without cluttering
 Browse recordings across directories with full-text search, format/integrity/date filters, sorting, and pagination.
 - Includes a sticky HTML5 audio player supporting **HTTP Byte-Range (`206`) seeking**, `0.75x–2.0x` playback speed, `±10s` skip buttons, downloads, safe delete confirmation, and one-click **Repair Header** for any damaged WAV file.
 
-<img src="docs/images/dashboard-recordings.jpg" alt="Recordings Library with Live Status, Integrity Badges, and Playback Controls" width="100%" />
+<img src="docs/images/dashboard-recordings.jpg" alt="Recordings Library with Live Status, Integrity Badges, and Sticky HTML5 Media Player" width="100%" />
 
 ---
 
@@ -94,7 +94,7 @@ Discover all capture sources across ALSA, PipeWire, PulseAudio, and Bluetooth:
 - Register new USB microphones by `VID:PID` and friendly label to update `/etc/udev/rules.d/99-usb-mic.rules` safely.
 - Scan, pair, trust, connect, and disconnect Bluetooth microphones via BlueZ (`bluetoothctl`).
 
-<img src="docs/images/dashboard-devices.png" alt="Audio Device Manager with USB udev Registration and BlueZ Controls" width="100%" />
+<img src="docs/images/dashboard-devices.jpg" alt="Audio Device Manager with Auto Mic Detection, USB udev Registration, and BlueZ Controls" width="100%" />
 
 ---
 
