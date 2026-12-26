@@ -111,7 +111,11 @@ async def list_files(
         item["rel_path"] = rel
         item["mtime"] = mtime_iso
         item["mtime_epoch"] = st.st_mtime
-        item["is_active"] = bool(active_file and os.path.realpath(active_file) == str(real_child))
+        is_active = bool(active_file and os.path.realpath(active_file) == str(real_child))
+        item["is_active"] = is_active
+        if is_active:
+            item["integrity"] = "recording"
+            item["repairable"] = False
 
         # Apply filters
         if q and q.lower() not in info.filename.lower() and q.lower() not in (info.device_name or "").lower():

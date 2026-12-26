@@ -178,7 +178,8 @@ function renderStatus(data) {
     }
   }
 
-  document.getElementById("stat-disk").textContent = `${fmtBytes(sys.disk_free_bytes)} free (${100 - (sys.disk_used_percent || 0)}% avail)`;
+  const pctAvail = Math.max(0, 100 - Number(sys.disk_used_percent || 0)).toFixed(1);
+  document.getElementById("stat-disk").textContent = `${fmtBytes(sys.disk_free_bytes)} free (${pctAvail}% avail)`;
   document.getElementById("stat-hours").textContent = `Est. ~${sys.estimated_remaining_hours ?? "--"} h remaining`;
 
   const tempStr = sys.cpu_temp_c !== null && sys.cpu_temp_c !== undefined ? ` • ${sys.cpu_temp_c}°C` : "";
@@ -803,12 +804,12 @@ function renderFiles(data) {
   tbody.innerHTML = data.items
     .map((f) => {
       const badgeCls =
-        f.integrity === "valid" || f.integrity === "repaired"
+        f.integrity === "valid" || f.integrity === "repaired" || f.is_active
           ? "ok"
           : f.integrity === "corrupt_header"
             ? "err"
             : "warn";
-      const repairBtn = f.repairable
+      const repairBtn = f.repairable && !f.is_active
         ? `<button class="btn sm primary" data-repair="${escapeHtml(f.rel_path)}">Repair Header</button>`
         : "";
       const activeTag = f.is_active ? `<span class="pill ok">LIVE</span>` : "";

@@ -233,6 +233,21 @@ def test_file_browser_range_streaming_repair_and_path_traversal(tmp_path: Path) 
     assert r_rep.json()["repair"]["repaired"] is True
     assert r_rep.json()["file"]["integrity"] == "valid"
 
+    # Active live recording should report 'recording' and repairable=False instead of corrupt_header
+    status_file = Path(client.app.state.services.get_config().runtime_dir) / "status.json"
+    status_file.write_text(
+        f'{{"state":"recording","current_file":"{corrupt_wav}"}}',
+        encoding="utf-8",
+    )
+    corrupt_hdr = bytearray(build_wav_header(48000, 1, 16, 0))
+    corrupt_wav.write_bytes(bytes(corrupt_hdr) + pcm)
+    r_live_list = client.get("/api/files").json()
+    live_item = next(x for x in r_live_list["items"] if x["filename"] == "recording_20261224_020000.wav")
+    assert live_item["is_active"] is True
+    assert live_item["integrity"] == "recording"
+    assert live_item["repairable"] is False
+    status_file.unlink(missing_ok=True)
+
     # Delete recording safely
     r_del = client.delete("/api/files/2026-12-24/recording_20261224_030000.wav")
     assert r_del.status_code == 200
