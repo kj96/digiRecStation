@@ -203,3 +203,25 @@ id 118, type PipeWire:Interface:Node/3
     assert chosen.vid_pid == "4c4a:4155"
     assert chosen.card_id == "Device"
 
+
+def test_auto_device_resolution_and_universal_udev_rules() -> None:
+    # Any non-Digitek USB mic or audio interface must be resolved automatically in "auto" mode
+    devices = [
+        CaptureDevice(id="mock:virtual-mic", backend="mock", name="Virtual Mic", online=True, is_virtual=True),
+        CaptureDevice(
+            id="usb:0d8c:0014",
+            backend="alsa",
+            name="Generic USB Condenser Mic",
+            card_id="Microphone",
+            vid_pid="0d8c:0014",
+            online=True,
+        ),
+    ]
+    picked = resolve_capture_device(devices, preferred_id="auto")
+    assert picked is not None
+    assert picked.id == "usb:0d8c:0014"
+
+    # Generic ALSA card catch-all rule ensures any USB audio card wakes the recorder on hotplug
+    rules = render_udev_rules([])
+    assert 'SUBSYSTEM=="sound", KERNEL=="card[0-9]*"' in rules
+

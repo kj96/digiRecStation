@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-    USB["USB / Wireless Mic (4c4a:4155)"] --> UDEV["udev (99-usb-mic.rules)"]
+    USB["Any USB / XLR / Wired or Wireless Mic"] --> UDEV["udev (99-usb-mic.rules)"]
     BT["Bluetooth Mic (BlueZ)"] --> DAEMON
     UDEV -->|"start / SIGUSR1 reprobe"| DAEMON["digirec-recorder.service"]
 

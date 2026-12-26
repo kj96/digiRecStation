@@ -4,13 +4,13 @@
 
 # digiRecStation
 
-**An always-on, crash-safe USB & wireless audio recording station with a lightweight LAN web dashboard for Raspberry Pi and Linux.**
+**An always-on, crash-safe audio recording station and LAN web dashboard for Raspberry Pi and Linux — compatible with almost any USB, XLR interface, analog/HAT, wireless, or Bluetooth microphone.**
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-1a73e8?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Uvicorn-009688?style=flat-square&logo=fastapi&logoColor=white)](src/digirec/web/app.py)
 [![Platform](https://img.shields.io/badge/Platform-Raspberry%20Pi%20OS%20%7C%20Debian%20%7C%20Ubuntu-34a853?style=flat-square&logo=linux&logoColor=white)](docs/ARCHITECTURE.md)
 [![Audio](https://img.shields.io/badge/Audio-ALSA%20%7C%20PipeWire%20%7C%20PulseAudio%20%7C%20BlueZ-ea4335?style=flat-square)](src/digirec/devices/discovery.py)
-[![Tests](https://img.shields.io/badge/Tests-43%20Passing-137333?style=flat-square)](docs/TESTING.md)
+[![Tests](https://img.shields.io/badge/Tests-47%20Passing-137333?style=flat-square)](docs/TESTING.md)
 
 [Features](#features) • [Architecture](#architecture) • [Dashboard Tour](#dashboard-tour--screenshots) • [Quick Start](#quick-start) • [Usage & CLI](#usage--cli) • [Configuration](#configuration-reference) • [Troubleshooting](#troubleshooting)
 
@@ -37,8 +37,8 @@ Unattended field and studio audio stations face real-world hardware failures: wi
 | **Reliable Capture** | Configurable chunked recording (`wav`, `flac`, `mp3`, `opus`), `SIGINT`/`SIGTERM`/`SIGHUP` graceful drain, WAV header auto-repair, stub cleanup, and low-disk reserve protection / optional auto-pruning. |
 | **Signal & Dead-Mic DSP** | Zero-dependency DC-removed RMS & variance analyzer detects **long silence windows** (`>= 60s` configurable) and **no-audio / battery-dead transmitters** (`<= -78 dBFS` / flatline or stream stall) in real time. |
 | **Activity Heatmap** | Separate **GitHub-style monthwise calendar** that drills down on month click into a **Days × 24 Hours** availability matrix and hourly file timeline with silence (`•`) and unavailable (`!`) indicators. |
-| **Cross-Platform Audio** | Auto-detects **bare ALSA** (`arecord` on Pi OS Lite), **PipeWire** (`pw-record`), **PulseAudio** (`parec`), and **BlueZ** (`bluetoothctl`), preventing desktop `Device or resource busy` errors. |
-| **Stable Device Matching** | Resolves mics by USB `VID:PID`, ALSA `CARD=<id>`, PipeWire/Pulse node name, or Bluetooth MAC—never volatile card numbers (`hw:0,0`). |
+| **Universal Mic & Audio Stack** | Works out-of-the-box (`preferred_device: auto`) with nearly any USB mic, XLR/USB audio interface, webcam mic, wireless receiver, HAT, or Bluetooth mic across **ALSA**, **PipeWire**, **PulseAudio**, and **BlueZ**—avoiding desktop `Device or resource busy` errors. |
+| **Stable Device Matching** | Auto-picks any connected hardware mic or pins a device by USB `VID:PID`, ALSA `CARD=<id>`, PipeWire/Pulse node name, or Bluetooth MAC—never volatile card numbers (`hw:0,0`). |
 | **Live Listen Tee** | Non-blocking UNIX socket fan-out (`live.sock`) feeds a low-latency WebSocket PCM player + real-time VU meter (`dBFS`) and a direct HTTP WAV stream (`/api/stream/live`). |
 | **Path-Jailed File Browser** | Search and filter recordings by format, integrity, date, and directory; stream in an HTML5 player with **HTTP `206 Partial Content`** seeking, speed (`0.75x–2x`), `±10s` skip, and one-click WAV header repair. |
 | **Security & Operations** | `realpath` path-traversal/symlink jailing, CSRF origin/token guards, optional LAN password/token auth, narrow `sudo`-scoped `udev` helper, and idempotent `install.sh` / `update.sh` (with automatic rollback). |
@@ -49,7 +49,7 @@ Unattended field and studio audio stations face real-world hardware failures: wi
 
 <img src="docs/images/architecture-diagram.jpg" alt="digiRecStation Hardware & System Architecture" width="100%" />
 
-1. **`udev` (`99-usb-mic.rules`)** detects USB audio plug/unplug events (e.g. Digitek `4c4a:4155`) and signals `digirec-recorder.service` (`SIGUSR1`) to probe and capture immediately.
+1. **`udev` (`99-usb-mic.rules`)** detects plug/unplug events for any USB/ALSA sound card (plus optional per-`VID:PID` rules such as `4c4a:4155`) and signals `digirec-recorder.service` (`SIGUSR1`) to probe and capture immediately.
 2. **`digirec-recorder.service`** captures a single raw PCM stream from the active backend (`ALSA`, `PipeWire`, `PulseAudio`, or `Mock`), writes audio chunks directly to storage, tracks live DSP silence/dead-mic metrics, and publishes telemetry to `/run/digirecstation/status.json`.
 3. **Non-blocking Live Tee (`live.sock`)** fans out PCM frames through bounded drop-oldest queues—if zero listeners are connected or a browser tab drops, disk writes are never delayed.
 4. **`digirec-dashboard.service`** serves the single-worker FastAPI + Uvicorn LAN dashboard on port `8080`, delegating USB `udev` rule updates strictly through `/usr/local/sbin/digirec-udev-helper --stdin`.
@@ -64,11 +64,11 @@ Every view shares a persistent **System Status & Health Header** showing the act
 
 ### 1. Activity Heatmap (Monthwise & 24-Hour Availability)
 Inspect recording coverage across the entire year at a glance without cluttering the Recordings list:
-- **Monthwise View:** GitHub-style calendar for every month with total hours, active days, chunk counts, **silence markers (`•`)**, and **no-audio / mic-off alerts (`!`)**.
+- **Compact Monthwise View (6 Months/Row on Desktop):** Tight GitHub-style calendar cards for every month with total hours, active days, chunk counts, **silence markers (`•`)**, and **no-audio / mic-off alerts (`!`)**.
 - **24-Hour Drill-Down:** Clicking any month opens a **Day × 24 Hours** (`00`–`23`) grid; clicking a day or hour reveals per-hour bars and playable recordings overlapping that hour.
 - **Scan Silence:** Backfills historical `.wav` files cleanly into `.meta.json` sidecars on demand.
 
-<img src="docs/images/dashboard-heatmap.png" alt="Activity Heatmap with Monthwise Grid, Silence Dots, and Signal Unavailable Alert" width="100%" />
+<img src="docs/images/dashboard-heatmap.png" alt="Activity Heatmap showing Monthwise Calendar, Silence Dots, and Signal Unavailable Alert" width="100%" />
 
 ---
 
@@ -90,7 +90,7 @@ Monitor the microphone in real time from any desktop or mobile browser on your L
 
 ### 4. Audio Device Manager & BlueZ Pairing
 Discover all capture sources across ALSA, PipeWire, PulseAudio, and Bluetooth:
-- Assign **Primary** and **Fallback** capture devices using persistent IDs (e.g., `usb:4c4a:4155`).
+- Keep **`Auto (Any Mic)`** enabled or pin **Primary** and **Fallback** capture devices using persistent IDs (e.g., `usb:4c4a:4155`, `alsa:card:...`, `pw:...`, `bt:...`).
 - Register new USB microphones by `VID:PID` and friendly label to update `/etc/udev/rules.d/99-usb-mic.rules` safely.
 - Scan, pair, trust, connect, and disconnect Bluetooth microphones via BlueZ (`bluetoothctl`).
 
@@ -113,10 +113,11 @@ Tune every recording and detection parameter cleanly without SSHing into the Pi:
 
 ## Quick Start
 
-### Tested Hardware Baseline
+### Microphone & Hardware Compatibility
+- **Broad Microphone Support:** Works with almost any audio input recognized by Linux ALSA, PipeWire, PulseAudio, or BlueZ — including wired USB condenser/dynamic mics, USB XLR audio interfaces, webcam/conference mics, wireless mic USB receivers, Raspberry Pi USB/I2S cards, and Bluetooth headsets/lapel mics.
 - **Primary Target:** Raspberry Pi 3B (`aarch64`, 1 GB RAM) running Raspberry Pi OS / Debian (`bookworm` / `trixie`)
 - **Also Supported:** Ubuntu Server & Desktop (`aarch64`, `x86_64`) with `systemd`
-- **Baseline Microphone:** Digitek 2-in-1 Wireless Mic USB-C Receiver (`VID:PID 4c4a:4155`, ALSA `hw:CARD=Device,DEV=0`, `48000 Hz`, `S16_LE`, Mono)
+- **Tested Field Baseline Example:** Digitek 2-in-1 Wireless Mic USB-C Receiver (`VID:PID 4c4a:4155`, ALSA `hw:CARD=Device,DEV=0`, `48000 Hz`, `S16_LE`, Mono) — included in default `udev` rules as an example baseline alongside generic ALSA card hotplug detection.
 
 ### 1. Local Development (Works With or Without a Mic)
 ```bash
@@ -209,7 +210,7 @@ recorder:
   retention_min_free_mb: 500
   retention_max_age_days: null   # Optional age limit (1..3650 days; null = keep)
   auto_prune_oldest: false
-  preferred_device: usb:4c4a:4155
+  preferred_device: auto         # "auto" (any connected mic) or pin usb:..., alsa:card:..., pw:..., bt:...
   fallback_device: null
   backend_preference: auto       # auto | alsa | pipewire | pulseaudio | mock
   alsa_use_plughw: auto          # auto | always | never
@@ -263,7 +264,7 @@ logging:
 
 ## Testing
 
-All **46 automated tests** run without physical mic hardware, Bluetooth adapters, or root access:
+All **47 automated tests** run without physical mic hardware, Bluetooth adapters, or root access:
 
 ```bash
 .venv/bin/pytest -v

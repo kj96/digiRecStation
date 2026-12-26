@@ -98,6 +98,7 @@ def test_read_system_metrics(tmp_path: Path) -> None:
 def test_extended_config_defaults_and_validation(tmp_path: Path) -> None:
     cfg = AppConfig()
     assert cfg.recorder.filename_prefix == "recording"
+    assert cfg.recorder.preferred_device == "auto"
     assert cfg.recorder.organize_by_date_dir is False
     assert cfg.recorder.retention_max_age_days is None
     assert cfg.recorder.alsa_use_plughw == "auto"

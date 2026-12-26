@@ -118,6 +118,10 @@ def test_white_google_theme_and_separate_tabs_in_ui(tmp_path: Path) -> None:
     assert 'data-tab="files"' in html
     assert 'id="tab-heatmap"' in html
     assert 'id="tab-files"' in html
+    assert 'id="btn-set-auto-device"' in html
+
+    css = client.get("/static/styles.css").text
+    assert "repeat(6, minmax(0, 1fr))" in css
 
     css = client.get("/static/styles.css").text
     assert "--bg: #ffffff;" in css

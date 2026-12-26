@@ -22,7 +22,7 @@ python3 -m venv .venv
   - `filename_prefix` (`1..32` safe chars `[A-Za-z0-9._-]`, default `recording`): Prefix for chunk filenames.
   - `organize_by_date_dir` (default `false`): Save recordings under `storage_dir/YYYY-MM-DD/`.
   - `retention_min_free_mb` (`50..100000`, default `500`), `retention_max_age_days` (`1..3650` or `null`), `auto_prune_oldest` (default `false`): Disk space reserve and optional oldest/age-based cleanup.
-  - `preferred_device` / `fallback_device`: Stable IDs (`usb:4c4a:4155`, `alsa:card:Device:dev:0`, `pw:<node>`, `pa:<node>`, `bt:<MAC>`).
+  - `preferred_device` / `fallback_device`: `"auto"` (selects any connected hardware microphone cleanly) or explicit stable IDs (`usb:4c4a:4155`, `alsa:card:Device:dev:0`, `pw:<node>`, `pa:<node>`, `bt:<MAC>`).
   - `backend_preference` (`auto` | `alsa` | `pipewire` | `pulseaudio` | `mock`) & `alsa_use_plughw` (`auto` | `always` | `never`).
   - `startup_delay_secs` (`0..30`, default `2.0`), `device_poll_secs` (`0.5..30`, default `2.0`), `retry_backoff_initial_secs` (`0.2..30`, default `1.0`), `retry_backoff_max_secs` (`1..120`, default `10.0`), `live_max_client_frames` (`4..200`, default `24`).
 - `recorder.quality`:

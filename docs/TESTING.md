@@ -22,10 +22,10 @@ agy plugin validate --strict .agents/plugins/digirec-toolkit
 ```
 
 ## 2. Physical Hardware-in-the-Loop Checklist (Raspberry Pi 3B)
-Run these checks directly on the target Raspberry Pi 3B with the Digitek 2-in-1 receiver (`4c4a:4155`):
+Run these checks directly on the target Raspberry Pi 3B with any USB microphone or wireless receiver (for example, our Digitek 2-in-1 receiver `4c4a:4155`):
 
 1. **Hot-Plug Auto-Start:**
-   - Unplug the Digitek USB-C receiver, confirm `digirec-recorder` transitions to `waiting_for_device`.
+   - Unplug the USB mic / receiver, confirm `digirec-recorder` transitions to `waiting_for_device`.
    - Plug the receiver back in; confirm `udev` triggers `SIGUSR1` reprobe and a new chunk starts automatically within ~3 seconds regardless of whether ALSA assigns `card 0` or `card 1`.
 2. **Sudden USB Unplug Recovery:**
    - Record for 20 seconds, then yank the USB-C receiver mid-chunk without stopping the service.
