@@ -383,6 +383,114 @@
           <label for="cfg-auto-prune">Auto-prune oldest recordings when disk free falls below threshold</label>
         </div>
 
+        <details class="advanced-panel">
+          <summary>Advanced Capture, Storage, Silence, Heatmap &amp; Dashboard Settings</summary>
+          <div class="form-grid">
+            <div class="field">
+              <label for="cfg-filename-prefix">Filename Prefix</label>
+              <input id="cfg-filename-prefix" type="text" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,31}" />
+            </div>
+            <div class="field">
+              <label for="cfg-retention-max-age">Max Retention Age (days, blank = keep)</label>
+              <input id="cfg-retention-max-age" type="number" min="1" max="3650" placeholder="Keep forever" />
+            </div>
+            <div class="field">
+              <label for="cfg-flac-level">FLAC Compression Level (0–8)</label>
+              <input id="cfg-flac-level" type="number" min="0" max="8" required />
+            </div>
+            <div class="field">
+              <label for="cfg-alsa-plughw">ALSA plughw Resampling</label>
+              <select id="cfg-alsa-plughw">
+                <option value="auto">Auto (native hw unless rate/ch differ)</option>
+                <option value="always">Always use plughw</option>
+                <option value="never">Never (strict hw)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="cfg-startup-delay">Startup Settle Delay (seconds)</label>
+              <input id="cfg-startup-delay" type="number" min="0" max="30" step="0.5" required />
+            </div>
+            <div class="field">
+              <label for="cfg-device-poll">Device Poll Interval (seconds)</label>
+              <input id="cfg-device-poll" type="number" min="0.5" max="30" step="0.5" required />
+            </div>
+            <div class="field">
+              <label for="cfg-backoff-init">Initial Retry Backoff (seconds)</label>
+              <input id="cfg-backoff-init" type="number" min="0.2" max="30" step="0.2" required />
+            </div>
+            <div class="field">
+              <label for="cfg-backoff-max">Max Retry Backoff (seconds)</label>
+              <input id="cfg-backoff-max" type="number" min="1" max="120" step="0.5" required />
+            </div>
+            <div class="field">
+              <label for="cfg-live-frames">Live Stream Buffer (frames/client)</label>
+              <input id="cfg-live-frames" type="number" min="4" max="200" required />
+            </div>
+            <div class="field">
+              <label for="cfg-dead-lsb">Dead-Mic Peak Threshold (LSB)</label>
+              <input id="cfg-dead-lsb" type="number" min="0" max="200" required />
+            </div>
+            <div class="field">
+              <label for="cfg-break-grace">Silence Break Grace (seconds)</label>
+              <input id="cfg-break-grace" type="number" min="0" max="10" step="0.1" required />
+            </div>
+            <div class="field">
+              <label for="cfg-hm-day-thresholds">Heatmap Day Levels (mins, 3 values)</label>
+              <input id="cfg-hm-day-thresholds" type="text" placeholder="60, 240, 600" required />
+            </div>
+            <div class="field">
+              <label for="cfg-hm-hour-thresholds">Heatmap Hour Levels (mins, 3 values)</label>
+              <input id="cfg-hm-hour-thresholds" type="text" placeholder="15, 30, 45" required />
+            </div>
+            <div class="field">
+              <label for="cfg-page-size">Recordings Page Size</label>
+              <input id="cfg-page-size" type="number" min="10" max="200" required />
+            </div>
+            <div class="field">
+              <label for="cfg-bt-scan-secs">Bluetooth Scan Duration (seconds)</label>
+              <input id="cfg-bt-scan-secs" type="number" min="2" max="20" required />
+            </div>
+            <div class="field">
+              <label for="cfg-sse-interval">Live UI SSE Interval (seconds)</label>
+              <input id="cfg-sse-interval" type="number" min="0.25" max="10" step="0.25" required />
+            </div>
+            <div class="field">
+              <label for="cfg-platform-ttl">Platform Cache TTL (seconds)</label>
+              <input id="cfg-platform-ttl" type="number" min="5" max="300" step="1" required />
+            </div>
+            <div class="field">
+              <label for="cfg-session-ttl">Auth Session TTL (hours)</label>
+              <input id="cfg-session-ttl" type="number" min="1" max="8760" required />
+            </div>
+            <div class="field">
+              <label for="cfg-log-level">Log Level (on restart)</label>
+              <select id="cfg-log-level">
+                <option value="DEBUG">DEBUG</option>
+                <option value="INFO">INFO</option>
+                <option value="WARNING">WARNING</option>
+                <option value="ERROR">ERROR</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="checkbox-row">
+            <input id="cfg-organize-date" type="checkbox" />
+            <label for="cfg-organize-date">Organize recordings into daily YYYY-MM-DD folders</label>
+          </div>
+          <div class="checkbox-row">
+            <input id="cfg-hm-auto-analyze" type="checkbox" />
+            <label for="cfg-hm-auto-analyze">Auto-analyze uncached WAV files when opening a day in Heatmap</label>
+          </div>
+          <div class="checkbox-row">
+            <input id="cfg-allow-delete" type="checkbox" />
+            <label for="cfg-allow-delete">Allow deleting recordings from web dashboard</label>
+          </div>
+          <div class="checkbox-row">
+            <input id="cfg-log-json" type="checkbox" />
+            <label for="cfg-log-json">Emit JSON structured log lines (takes effect on restart)</label>
+          </div>
+        </details>
+
         <hr style="border:0;border-top:1px solid var(--border);margin:16px 0" />
         <h3 style="margin:0 0 10px">Optional LAN Authentication</h3>
         <div class="form-grid">

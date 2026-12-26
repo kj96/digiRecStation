@@ -61,10 +61,11 @@ async def list_files(
     date_to: str = Query(default=""),
     sort: str = Query(default="mtime_desc"),
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=200),
+    page_size: int | None = Query(default=None, ge=1, le=200),
 ) -> dict[str, Any]:
     svc: DashboardServices = request.app.state.services
     cfg = svc.get_config()
+    resolved_page_size = page_size if page_size is not None else cfg.dashboard.default_page_size
     storage_root = Path(cfg.recorder.storage_dir)
 
     if not storage_root.exists():
@@ -75,7 +76,7 @@ async def list_files(
             "items": [],
             "total": 0,
             "page": page,
-            "page_size": page_size,
+            "page_size": resolved_page_size,
         }
 
     target_dir = resolve_safe_recording_path(
@@ -150,8 +151,8 @@ async def list_files(
     entries.sort(key=key_fn, reverse=reverse)
 
     total = len(entries)
-    start_idx = (page - 1) * page_size
-    paged = entries[start_idx : start_idx + page_size]
+    start_idx = (page - 1) * resolved_page_size
+    paged = entries[start_idx : start_idx + resolved_page_size]
 
     return {
         "storage_dir": str(storage_root),
@@ -160,7 +161,7 @@ async def list_files(
         "items": paged,
         "total": total,
         "page": page,
-        "page_size": page_size,
+        "page_size": resolved_page_size,
     }
 
 

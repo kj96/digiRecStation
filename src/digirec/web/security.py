@@ -57,9 +57,10 @@ def resolve_safe_recording_path(
     return candidate_real
 
 
-def sign_session_token(username: str, secret: str) -> str:
+def sign_session_token(username: str, secret: str, ttl_hours: int = 168) -> str:
     """Create an HMAC-SHA256 signed session cookie token."""
-    payload = json.dumps({"u": username, "exp": int(time.time()) + _SESSION_TTL_SECS}, separators=(",", ":")).encode(
+    ttl_secs = max(1, int(ttl_hours)) * 3600
+    payload = json.dumps({"u": username, "exp": int(time.time()) + ttl_secs}, separators=(",", ":")).encode(
         "utf-8"
     )
     b64 = base64.urlsafe_b64encode(payload).decode("ascii")

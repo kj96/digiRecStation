@@ -35,10 +35,18 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["DIGIREC_MOCK"] = "1"
 
     cfg = load_config(cfg_path)
-    configure_logging("dashboard", log_dir=cfg.log_dir)
+    configure_logging(
+        "dashboard",
+        log_dir=cfg.log_dir,
+        level=cfg.logging.level,
+        json_logs=cfg.logging.json_logs,
+        max_bytes=cfg.logging.max_bytes,
+        backup_count=cfg.logging.backup_count,
+    )
 
     host = args.host or cfg.dashboard.host
     port = args.port or cfg.dashboard.port
+    uv_level = cfg.logging.level.lower()
 
     if args.reload:
         uvicorn.run(
@@ -48,11 +56,11 @@ def main(argv: list[str] | None = None) -> int:
             port=port,
             reload=True,
             workers=1,
-            log_level="info",
+            log_level=uv_level,
         )
     else:
         app = create_app(config_path=cfg_path, mock_mode=args.mock or os.environ.get("DIGIREC_MOCK") == "1")
-        uvicorn.run(app, host=host, port=port, workers=1, log_level="info")
+        uvicorn.run(app, host=host, port=port, workers=1, log_level=uv_level)
     return 0
 
 

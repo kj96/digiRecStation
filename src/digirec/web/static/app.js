@@ -766,8 +766,10 @@ async function loadFiles(page = currentPage) {
     date_to: dateTo,
     sort,
     page: String(page),
-    page_size: "30",
   });
+  if (configuredPageSize) {
+    params.set("page_size", String(configuredPageSize));
+  }
 
   try {
     const data = await apiFetch(`/api/files?${params.toString()}`);
@@ -1055,11 +1057,12 @@ function renderBluetooth(bt) {
 document.getElementById("bt-scan-btn")?.addEventListener("click", async (e) => {
   const btn = e.target;
   btn.disabled = true;
-  btn.textContent = "Scanning (5s)...";
+  btn.textContent = configuredBtScanSecs ? `Scanning (${configuredBtScanSecs}s)...` : "Scanning...";
   try {
+    const body = configuredBtScanSecs ? { duration_secs: configuredBtScanSecs } : {};
     const res = await apiFetch("/api/devices/bluetooth/scan", {
       method: "POST",
-      body: JSON.stringify({ duration_secs: 5 }),
+      body: JSON.stringify(body),
     });
     renderBluetooth(res);
     showBanner(res.message, res.ok ? "ok" : "warn");
@@ -1093,6 +1096,22 @@ document.getElementById("usb-register-form")?.addEventListener("submit", async (
 // Parameters Editor
 // =========================================================================
 let formatInfoMap = {};
+let configuredPageSize = null;
+let configuredBtScanSecs = null;
+
+function parseThresholdTriple(rawText, fallback) {
+  const parts = String(rawText || "")
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n));
+  if (parts.length !== 3 || parts.some((n) => n < 1 || !Number.isInteger(n))) {
+    throw new Error("Thresholds must be 3 positive integers separated by commas (e.g. 60, 240, 600)");
+  }
+  if (!(parts[0] < parts[1] && parts[1] < parts[2])) {
+    throw new Error("Thresholds must be strictly increasing (low < medium < high)");
+  }
+  return parts.length === 3 ? parts : fallback;
+}
 
 function updateFormatNote() {
   const fmt = document.getElementById("cfg-format").value;
@@ -1111,7 +1130,13 @@ async function loadConfig() {
     const c = data.config;
     const r = c.recorder;
     const q = r.quality;
+    const dash = c.dashboard || {};
+    const hm = c.heatmap || {};
+    const logCfg = c.logging || {};
     formatInfoMap = data.format_info || {};
+
+    configuredPageSize = dash.default_page_size ?? null;
+    configuredBtScanSecs = dash.bluetooth_scan_secs ?? null;
 
     document.getElementById("cfg-max-duration").value = r.max_duration_mins;
     document.getElementById("cfg-heartbeat").value = r.heartbeat_secs;
@@ -1134,10 +1159,38 @@ async function loadConfig() {
     document.getElementById("cfg-format").value = q.audio_format;
     document.getElementById("cfg-live-bitrate").value = q.live_stream_bitrate_kbps;
 
-    document.getElementById("cfg-auth-enabled").checked = Boolean(c.dashboard.auth_enabled);
-    document.getElementById("cfg-auth-mode").value = c.dashboard.auth_mode;
-    document.getElementById("cfg-auth-user").value = c.dashboard.auth_username;
-    document.getElementById("cfg-api-token").value = c.dashboard.api_token || "";
+    // Advanced parameters
+    document.getElementById("cfg-filename-prefix").value = r.filename_prefix || "recording";
+    document.getElementById("cfg-retention-max-age").value =
+      r.retention_max_age_days ? String(r.retention_max_age_days) : "";
+    document.getElementById("cfg-organize-date").checked = Boolean(r.organize_by_date_dir);
+    document.getElementById("cfg-flac-level").value = q.flac_compression_level ?? 4;
+    document.getElementById("cfg-alsa-plughw").value = r.alsa_use_plughw || "auto";
+    document.getElementById("cfg-startup-delay").value = r.startup_delay_secs ?? 2.0;
+    document.getElementById("cfg-device-poll").value = r.device_poll_secs ?? 2.0;
+    document.getElementById("cfg-backoff-init").value = r.retry_backoff_initial_secs ?? 1.0;
+    document.getElementById("cfg-backoff-max").value = r.retry_backoff_max_secs ?? 10.0;
+    document.getElementById("cfg-live-frames").value = r.live_max_client_frames ?? 24;
+    document.getElementById("cfg-dead-lsb").value = act.dead_peak_lsb_threshold ?? 4;
+    document.getElementById("cfg-break-grace").value = act.break_grace_secs ?? 0.6;
+    document.getElementById("cfg-hm-day-thresholds").value =
+      (hm.day_level_thresholds_mins || [60, 240, 600]).join(", ");
+    document.getElementById("cfg-hm-hour-thresholds").value =
+      (hm.hour_level_thresholds_mins || [15, 30, 45]).join(", ");
+    document.getElementById("cfg-hm-auto-analyze").checked = hm.auto_analyze_on_day_click !== false;
+    document.getElementById("cfg-page-size").value = dash.default_page_size ?? 30;
+    document.getElementById("cfg-bt-scan-secs").value = dash.bluetooth_scan_secs ?? 5;
+    document.getElementById("cfg-sse-interval").value = dash.sse_interval_secs ?? 1.0;
+    document.getElementById("cfg-platform-ttl").value = dash.platform_cache_ttl_secs ?? 30.0;
+    document.getElementById("cfg-allow-delete").checked = dash.allow_delete !== false;
+    document.getElementById("cfg-session-ttl").value = dash.session_ttl_hours ?? 168;
+    document.getElementById("cfg-log-level").value = logCfg.level || "INFO";
+    document.getElementById("cfg-log-json").checked = Boolean(logCfg.json_logs);
+
+    document.getElementById("cfg-auth-enabled").checked = Boolean(dash.auth_enabled);
+    document.getElementById("cfg-auth-mode").value = dash.auth_mode;
+    document.getElementById("cfg-auth-user").value = dash.auth_username;
+    document.getElementById("cfg-api-token").value = dash.api_token || "";
     updateFormatNote();
   } catch (err) {
     showBanner(`Failed to load settings: ${err.message}`, "err");
@@ -1146,15 +1199,36 @@ async function loadConfig() {
 
 async function saveParameters(applyNow) {
   const newPass = document.getElementById("cfg-auth-pass").value;
+  let dayThresh;
+  let hourThresh;
+  try {
+    dayThresh = parseThresholdTriple(document.getElementById("cfg-hm-day-thresholds").value, [60, 240, 600]);
+    hourThresh = parseThresholdTriple(document.getElementById("cfg-hm-hour-thresholds").value, [15, 30, 45]);
+  } catch (err) {
+    showBanner(err.message, "err");
+    return;
+  }
+
+  const maxAgeRaw = document.getElementById("cfg-retention-max-age").value.trim();
   const payload = {
     max_duration_mins: Number(document.getElementById("cfg-max-duration").value),
     heartbeat_secs: Number(document.getElementById("cfg-heartbeat").value),
     storage_dir: document.getElementById("cfg-storage").value.trim(),
+    filename_prefix: document.getElementById("cfg-filename-prefix").value.trim() || "recording",
+    organize_by_date_dir: document.getElementById("cfg-organize-date").checked,
     retention_min_free_mb: Number(document.getElementById("cfg-retention").value),
+    retention_max_age_days: maxAgeRaw ? Number(maxAgeRaw) : null,
+    clear_retention_max_age: !maxAgeRaw,
     auto_record_on_plugin: document.getElementById("cfg-auto-record").checked,
     auto_prune_oldest: document.getElementById("cfg-auto-prune").checked,
     backend_preference: document.getElementById("cfg-backend").value,
+    alsa_use_plughw: document.getElementById("cfg-alsa-plughw").value,
     apply_mode: document.getElementById("cfg-apply-mode").value,
+    startup_delay_secs: Number(document.getElementById("cfg-startup-delay").value),
+    device_poll_secs: Number(document.getElementById("cfg-device-poll").value),
+    retry_backoff_initial_secs: Number(document.getElementById("cfg-backoff-init").value),
+    retry_backoff_max_secs: Number(document.getElementById("cfg-backoff-max").value),
+    live_max_client_frames: Number(document.getElementById("cfg-live-frames").value),
     apply_now: applyNow,
     quality: {
       sample_rate: Number(document.getElementById("cfg-sample-rate").value),
@@ -1162,6 +1236,7 @@ async function saveParameters(applyNow) {
       bitrate_kbps: Number(document.getElementById("cfg-bitrate").value),
       channels: Number(document.getElementById("cfg-channels").value),
       audio_format: document.getElementById("cfg-format").value,
+      flac_compression_level: Number(document.getElementById("cfg-flac-level").value),
       live_stream_bitrate_kbps: Number(document.getElementById("cfg-live-bitrate").value),
     },
     activity: {
@@ -1169,7 +1244,24 @@ async function saveParameters(applyNow) {
       silence_threshold_db: Number(document.getElementById("cfg-silence-db").value),
       no_audio_timeout_secs: Number(document.getElementById("cfg-no-audio-secs").value),
       dead_signal_threshold_db: Number(document.getElementById("cfg-dead-db").value),
+      dead_peak_lsb_threshold: Number(document.getElementById("cfg-dead-lsb").value),
+      break_grace_secs: Number(document.getElementById("cfg-break-grace").value),
     },
+    heatmap: {
+      auto_analyze_on_day_click: document.getElementById("cfg-hm-auto-analyze").checked,
+      day_level_thresholds_mins: dayThresh,
+      hour_level_thresholds_mins: hourThresh,
+    },
+    logging: {
+      level: document.getElementById("cfg-log-level").value,
+      json_logs: document.getElementById("cfg-log-json").checked,
+    },
+    default_page_size: Number(document.getElementById("cfg-page-size").value),
+    bluetooth_scan_secs: Number(document.getElementById("cfg-bt-scan-secs").value),
+    sse_interval_secs: Number(document.getElementById("cfg-sse-interval").value),
+    platform_cache_ttl_secs: Number(document.getElementById("cfg-platform-ttl").value),
+    allow_delete: document.getElementById("cfg-allow-delete").checked,
+    session_ttl_hours: Number(document.getElementById("cfg-session-ttl").value),
     auth_enabled: document.getElementById("cfg-auth-enabled").checked,
     auth_mode: document.getElementById("cfg-auth-mode").value,
     auth_username: document.getElementById("cfg-auth-user").value.trim(),
@@ -1181,6 +1273,8 @@ async function saveParameters(applyNow) {
       method: "PUT",
       body: JSON.stringify(payload),
     });
+    configuredPageSize = res.config?.dashboard?.default_page_size ?? configuredPageSize;
+    configuredBtScanSecs = res.config?.dashboard?.bluetooth_scan_secs ?? configuredBtScanSecs;
     document.getElementById("cfg-auth-pass").value = "";
     showBanner(
       applyNow

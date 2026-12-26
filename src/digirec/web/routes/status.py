@@ -34,15 +34,17 @@ def estimate_remaining_hours(disk_free_bytes: int, cfg: AppConfig) -> float | No
     return round(usable / float(bytes_per_sec * 3600), 1)
 
 
-def _build_status_payload(svc: DashboardServices) -> dict[str, Any]:
-    cfg = svc.get_config()
-    rec = svc.read_recorder_status(cfg)
-    sys_metrics = read_system_metrics(cfg.recorder.storage_dir)
+def _build_status_payload(
+    svc: DashboardServices, cfg: AppConfig | None = None
+) -> dict[str, Any]:
+    resolved_cfg = cfg or svc.get_config()
+    rec = svc.read_recorder_status(resolved_cfg)
+    sys_metrics = read_system_metrics(resolved_cfg.recorder.storage_dir)
     sys_metrics["estimated_remaining_hours"] = estimate_remaining_hours(
-        sys_metrics["disk_free_bytes"], cfg
+        sys_metrics["disk_free_bytes"], resolved_cfg
     )
-    sys_metrics["retention_min_free_mb"] = cfg.recorder.retention_min_free_mb
-    plat = svc.get_platform().to_dict()
+    sys_metrics["retention_min_free_mb"] = resolved_cfg.recorder.retention_min_free_mb
+    plat = svc.get_platform(resolved_cfg.dashboard.platform_cache_ttl_secs).to_dict()
     return {
         "version": __version__,
         "recorder": rec,
@@ -79,9 +81,10 @@ async def status_sse_stream(request: Request) -> StreamingResponse:
         while True:
             if await request.is_disconnected():
                 break
-            payload = _build_status_payload(svc)
+            cfg = svc.get_config()
+            payload = _build_status_payload(svc, cfg=cfg)
             yield f"data: {json.dumps(payload)}\n\n"
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(max(0.25, float(cfg.dashboard.sse_interval_secs)))
 
     return StreamingResponse(
         event_gen(),

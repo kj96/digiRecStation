@@ -62,13 +62,14 @@ async def login(payload: LoginRequest, request: Request, response: Response) -> 
             detail="Invalid credentials",
         )
 
-    signed = sign_session_token(dash.auth_username, dash.session_secret)
+    ttl_hours = max(1, int(dash.session_ttl_hours))
+    signed = sign_session_token(dash.auth_username, dash.session_secret, ttl_hours=ttl_hours)
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=signed,
         httponly=True,
         samesite="lax",
-        max_age=7 * 24 * 3600,
+        max_age=ttl_hours * 3600,
     )
     return {"ok": True, "username": dash.auth_username}
 

@@ -26,7 +26,7 @@ class RegisterUsbDeviceRequest(BaseModel):
 
 
 class BluetoothScanRequest(BaseModel):
-    duration_secs: int = Field(default=5, ge=2, le=15)
+    duration_secs: int | None = Field(default=None, ge=2, le=20)
 
 
 class BluetoothMacRequest(BaseModel):
@@ -46,7 +46,7 @@ class BluetoothMacRequest(BaseModel):
 async def list_devices(request: Request) -> dict[str, Any]:
     svc: DashboardServices = request.app.state.services
     cfg = svc.get_config()
-    plat = svc.get_platform()
+    plat = svc.get_platform(cfg.dashboard.platform_cache_ttl_secs)
     devices = svc.discover_devices(cfg)
     bt_res = svc.bt_manager.list_devices()
     return {
@@ -114,7 +114,13 @@ async def register_usb_device(payload: RegisterUsbDeviceRequest, request: Reques
 @router.post("/bluetooth/scan")
 async def bluetooth_scan(payload: BluetoothScanRequest, request: Request) -> dict[str, Any]:
     svc: DashboardServices = request.app.state.services
-    res = svc.bt_manager.scan(duration_secs=payload.duration_secs)
+    cfg = svc.get_config()
+    duration = (
+        payload.duration_secs
+        if payload.duration_secs is not None
+        else cfg.dashboard.bluetooth_scan_secs
+    )
+    res = svc.bt_manager.scan(duration_secs=duration)
     return res.to_dict()
 
 

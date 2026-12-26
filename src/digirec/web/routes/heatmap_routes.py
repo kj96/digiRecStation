@@ -53,30 +53,30 @@ def _resolve_recording_window(file_path: Path, info: Any, mtime_epoch: float) ->
     return start_dt, end_dt
 
 
-def _day_intensity_level(seconds: float) -> int:
+def _intensity_level(seconds: float, thresholds_mins: list[int] | tuple[int, int, int]) -> int:
     if seconds <= 0:
         return 0
     mins = seconds / 60.0
-    if mins <= 60.0:
+    t1, t2, t3 = thresholds_mins[0], thresholds_mins[1], thresholds_mins[2]
+    if mins <= float(t1):
         return 1
-    if mins <= 240.0:
+    if mins <= float(t2):
         return 2
-    if mins <= 600.0:
+    if mins <= float(t3):
         return 3
     return 4
 
 
-def _hour_intensity_level(seconds: float) -> int:
-    if seconds <= 0:
-        return 0
-    mins = seconds / 60.0
-    if mins <= 15.0:
-        return 1
-    if mins <= 30.0:
-        return 2
-    if mins <= 45.0:
-        return 3
-    return 4
+def _day_intensity_level(
+    seconds: float, thresholds_mins: list[int] | tuple[int, int, int] = (60, 240, 600)
+) -> int:
+    return _intensity_level(seconds, thresholds_mins)
+
+
+def _hour_intensity_level(
+    seconds: float, thresholds_mins: list[int] | tuple[int, int, int] = (15, 30, 45)
+) -> int:
+    return _intensity_level(seconds, thresholds_mins)
 
 
 def _needs_activity_analysis(sidecar: dict[str, Any], act_cfg: AudioActivityConfig) -> bool:
@@ -89,6 +89,10 @@ def _needs_activity_analysis(sidecar: dict[str, Any], act_cfg: AudioActivityConf
     if float(sidecar.get("no_audio_timeout_secs", -1)) != float(act_cfg.no_audio_timeout_secs):
         return True
     if float(sidecar.get("dead_signal_threshold_db", 999)) != float(act_cfg.dead_signal_threshold_db):
+        return True
+    if int(sidecar.get("dead_peak_lsb_threshold", 4)) != int(act_cfg.dead_peak_lsb_threshold):
+        return True
+    if float(sidecar.get("break_grace_secs", 0.6)) != float(act_cfg.break_grace_secs):
         return True
     return False
 
@@ -156,6 +160,8 @@ def _scan_recording_windows(
                     silence_threshold_db=act_cfg.silence_threshold_db,
                     no_audio_timeout_secs=act_cfg.no_audio_timeout_secs,
                     dead_signal_threshold_db=act_cfg.dead_signal_threshold_db,
+                    dead_peak_lsb_threshold=act_cfg.dead_peak_lsb_threshold,
+                    break_grace_secs=act_cfg.break_grace_secs,
                     cache_to_sidecar=True,
                 )
                 if analyzed:
@@ -312,7 +318,7 @@ async def get_year_heatmap(
                     "no_audio_seconds": unavail_secs,
                     "has_unavailable": unavail_secs > 0,
                     "chunks": len(files_set),
-                    "level": _day_intensity_level(secs),
+                    "level": _day_intensity_level(secs, cfg.heatmap.day_level_thresholds_mins),
                 }
             )
 
@@ -417,7 +423,7 @@ async def get_month_heatmap(
                     "no_audio_seconds": unavail_s,
                     "has_unavailable": unavail_s > 0,
                     "chunks": len(fset),
-                    "level": _hour_intensity_level(secs),
+                    "level": _hour_intensity_level(secs, cfg.heatmap.hour_level_thresholds_mins),
                 }
             )
 
@@ -438,7 +444,7 @@ async def get_month_heatmap(
                 "no_audio_seconds": round(day_unavail_total, 1),
                 "has_unavailable": day_unavail_total > 0,
                 "chunks": len(day_chunks),
-                "level": _day_intensity_level(day_total),
+                "level": _day_intensity_level(day_total, cfg.heatmap.day_level_thresholds_mins),
                 "hours": hours_list,
             }
         )
@@ -461,7 +467,7 @@ async def get_month_heatmap(
 async def get_day_heatmap(
     request: Request,
     date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
-    auto_analyze: bool = Query(default=True),
+    auto_analyze: bool | None = Query(default=None),
 ) -> dict[str, Any]:
     """Return 24-hour breakdown, silence spans, and matching recording files for a day."""
     try:
@@ -472,12 +478,15 @@ async def get_day_heatmap(
     svc: DashboardServices = request.app.state.services
     cfg = svc.get_config()
     rec_status = svc.read_recorder_status(cfg)
+    should_analyze = (
+        cfg.heatmap.auto_analyze_on_day_click if auto_analyze is None else auto_analyze
+    )
     records = _scan_recording_windows(
         Path(cfg.recorder.storage_dir),
         rec_status.get("current_file"),
         active_status=rec_status,
         act_cfg=cfg.recorder.activity,
-        auto_analyze_date=date if auto_analyze else None,
+        auto_analyze_date=date if should_analyze else None,
     )
 
     hour_secs: dict[int, float] = defaultdict(float)
@@ -540,7 +549,7 @@ async def get_day_heatmap(
                 "all_silence": secs > 0 and sil_s >= (secs * 0.95),
                 "no_audio_seconds": unavail_s,
                 "has_unavailable": unavail_s > 0,
-                "level": _hour_intensity_level(secs),
+                "level": _hour_intensity_level(secs, cfg.heatmap.hour_level_thresholds_mins),
                 "files": hour_files.get(hr, []),
             }
         )

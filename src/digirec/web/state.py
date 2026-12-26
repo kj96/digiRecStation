@@ -38,17 +38,18 @@ class DashboardServices:
     def save_config(self, cfg: AppConfig) -> Path:
         return save_config(cfg, self.config_path)
 
-    def get_platform(self) -> HostPlatformInfo:
+    def get_platform(self, cache_ttl_secs: float | None = None) -> HostPlatformInfo:
         import time
 
+        ttl = 30.0 if cache_ttl_secs is None else max(1.0, float(cache_ttl_secs))
         now = time.monotonic()
-        if self._platform_cache is None or (now - self._platform_cache_ts) >= 30.0:
+        if self._platform_cache is None or (now - self._platform_cache_ts) >= ttl:
             self._platform_cache = detect_platform()
             self._platform_cache_ts = now
         return self._platform_cache
 
     def discover_devices(self, cfg: AppConfig) -> list[CaptureDevice]:
-        plat = self.get_platform()
+        plat = self.get_platform(cfg.dashboard.platform_cache_ttl_secs)
         return discover_capture_devices(
             active_audio_stack=plat.active_audio_stack,
             registered_devices=cfg.registered_devices,

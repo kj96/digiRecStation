@@ -639,6 +639,26 @@ th {
   padding: 24px;
 }
 
+details.advanced-panel {
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--surface-alt);
+}
+details.advanced-panel > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+  font-size: 0.92rem;
+  user-select: none;
+}
+details.advanced-panel[open] > summary {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
 @media (max-width: 680px) {
   .app-shell { padding: 12px 12px 44px; }
   th:nth-child(4), td:nth-child(4) { display: none; }
